@@ -86,6 +86,8 @@ interface AnalysisView {
 export interface AutoDownloads {
   /** Every live claim — consumed by the review UI. */
   claims: AutoClaim[];
+  /** The ledger has been read; before that an empty list means unknown. */
+  loaded: boolean;
   /** Keep the reviewed file and finish the wish. */
   approve(query: string): void;
   /** Discard the reviewed file and let the wish find another copy. */
@@ -119,7 +121,7 @@ export function useAutoDownloads(
   const [now, setNow] = useState(() => Date.now());
 
   // The wishlist itself — which wishes are auto, and their filters. Its own
-  // small subscription rather than lifting WishlistView's state, so the
+  // small subscription rather than lifting the want list's state, so the
   // controller works with that screen closed.
   useEffect(() => {
     if (!client) return undefined;
@@ -298,7 +300,7 @@ export function useAutoDownloads(
     persist(capSkips(claims.map((c) => (c === claim ? { ...c, status: SKIPPED } : c))));
   }, [claims, transfers, persist]);
 
-  return { claims, approve, reject };
+  return { claims, loaded, approve, reject };
 }
 
 /** Keep at most SKIP_CAP skipped entries per wish, dropping the oldest. */

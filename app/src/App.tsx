@@ -41,8 +41,8 @@ import { useConnections, useProfile } from './data/profileStore.ts';
 import { TransferStatsView } from './ui/TransferStatsView.tsx';
 import { UploadsView } from './ui/UploadsView.tsx';
 import { useDiscover } from './data/discoverStore.ts';
-import { resultsMatch, useWant } from './data/wantStore.ts';
-import type { WantEntry } from './data/wantStore.ts';
+import { useWant } from './data/wantStore.ts';
+import { useWantWishSync } from './data/wantWishSync.ts';
 import { WantListView } from './ui/WantListView.tsx';
 import { useSessions } from './data/sessionStore.ts';
 import { DigSessionsView } from './ui/DigSessionsView.tsx';
@@ -54,7 +54,6 @@ import { LabelBrowserView } from './ui/LabelBrowserView.tsx';
 import { useRelated } from './data/relatedStore.ts';
 import { LibraryView } from './ui/LibraryView.tsx';
 import { BrowseView } from './ui/BrowseView.tsx';
-import { WishlistView } from './ui/WishlistView.tsx';
 import { ErrorBoundary } from './ui/ErrorBoundary.tsx';
 import { Failures } from './ui/Failures.tsx';
 import { reportFailure, showNotice } from './data/failures.ts';
@@ -69,7 +68,9 @@ import { ChatView } from './ui/ChatView.tsx';
 import { CommandPalette } from './ui/CommandPalette.tsx';
 import { ContextMenu } from './ui/ContextMenu.tsx';
 import { usePreview } from './ui/Preview.tsx';
-import { useChatNotifications, useDownloadNotifications, useWishNotifications } from './data/notify.ts';
+import {
+  useChatNotifications, useDownloadNotifications, useReviewNotifications, useWishNotifications,
+} from './data/notify.ts';
 import type { MenuRequest } from './ui/ContextMenu.tsx';
 import type { Command } from './ui/CommandPalette.tsx';
 import type { MenuItem } from './ui/ContextMenu.tsx';
@@ -278,6 +279,7 @@ export default function App() {
   /* What the wishlist has turned up while you were doing something else. It
      never interrupts — the count waits on the Wishlist screen and in the nav. */
   const wishHits = useWishHits(session.client);
+  const wishLink = useWantWishSync(session.client, want);
   /* Auto-download: for wishes the user has opted in, grab the best qualifying
      result as it arrives and hold it for review. Mounted here, not in the
      Wishlist screen, so it runs whenever Seek is open. Its claims feed the
@@ -299,15 +301,15 @@ export default function App() {
     isSignedIn(session.serverState),
   );
   const related = useRelated(session.client);
-  /* The want entry whose search is in flight. One at a time on purpose:
-     Soulseek throttles a client that searches faster than the server allows,
-     and CLAUDE.md records that as the thing which gets an account limited. */
-  const [searchingWant, setSearchingWant] = useState<WantEntry | null>(null);
-  /** The tab that want's search runs in: another tab's results are no verdict. */
-  const wantTab = useRef<string | undefined>(undefined);
   useDownloadNotifications(transfers.groups);
   useChatNotifications(chat.conversations, chat.active);
-  useWishNotifications(wishHits.byQuery);
+  useWishNotifications(wishHits.byQuery, wishLink.autoQueries);
+  /* A notification names the track as the list does, not by its raw query. */
+  const wishLabel = useCallback((query: string) => {
+    const e = want.entries.find((x) => wishLink.wishFor(x)?.query === query);
+    return e ? [e.artist, e.album ?? e.title].filter(Boolean).join(' – ') : query;
+  }, [want.entries, wishLink]);
+  useReviewNotifications(autoDownloads.claims, autoDownloads.loaded, wishLabel);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [menu, setMenu] = useState<MenuRequest | null>(null);
 
@@ -344,44 +346,35 @@ export default function App() {
   useEffect(() => { if (section !== 'settings') setSettingsTab(undefined); }, [section]);
   const openFolders = useCallback(() => { setSettingsTab('folders'); go('settings'); }, [go]);
 
-  /* Search for a want list entry, then judge the outcome.
-   *
-   * This is the half of `want.*` the sidecar deliberately does not do. It
-   * cannot: Soulseek has no completion signal, so "not found" is a timeout
-   * decision, and whether a result IS the wanted record is fuzzy matching over
-   * parsed paths, which lives here beside the parser that produced them. */
-  const searchWant = useCallback((entry: WantEntry) => {
-    setSearchingWant(entry);
-    want.update(entry.id, { status: 'searching' });
-    const query = want.queryFor(entry);
+  /* A wish's own results, ranked — or a live search when it has none yet. */
+  const openWishHits = useCallback((query: string) => {
+    const found = wishHits.byQuery[query]?.sources ?? [];
+    wishHits.markSeen(query);
     setSection('search');
-    wantTab.current = searchTabs.openWith(query);
-  }, [want, searchTabs]);
+    if (found.length > 0) searchTabs.showResults(query, found);
+    else searchTabs.openWith(query);
+  }, [wishHits, searchTabs]);
 
-  useEffect(() => {
-    if (!searchingWant) return;
-    const here = searchTabs.activeId === wantTab.current;
-    // The search the user launched from the want list has stopped listening.
-    if (here && (session.running || !session.closedReason)) return;
-    /* "Not found" only after a search that ran its course: it timed out or
-       hit the result cap, in the tab it was started in. Signed out, stopped,
-       a wish's stored results, or another tab on screen is no verdict, and
-       the entry goes back to waiting rather than reading "Searching" for good. */
-    if (!here || (session.closedReason !== 'timeout' && session.closedReason !== 'result_cap')) {
-      want.update(searchingWant.id, { status: 'pending' });
-      setSearchingWant(null);
-      return;
-    }
-    const names = session.rows.flatMap((row) => (
-      row.kind === 'release' ? [`${row.release.artist ?? ''} ${row.release.title}`]
-        : row.kind === 'track' ? [`${row.track.displayArtist ?? ''} ${row.track.displayTitle}`]
-          : []
-    ));
-    want.update(searchingWant.id, {
-      status: resultsMatch(searchingWant, names) ? 'found' : 'not_found',
-    });
-    setSearchingWant(null);
-  }, [searchingWant, searchTabs.activeId, session.running, session.closedReason, session.rows, want]);
+  /* Approving an auto-download answers the entry: mark it downloaded so the
+     sync stops looking, instead of re-registering the wish approve removed. */
+  const approveAuto = useCallback((query: string) => {
+    const hit = want.entries.find((e) => wishLink.wishFor(e)?.query === query);
+    if (hit) want.update(hit.id, { status: 'downloaded' });
+    autoDownloads.approve(query);
+  }, [want, wishLink, autoDownloads]);
+
+  const wantRowProps = {
+    want,
+    link: wishLink,
+    hits: wishHits,
+    onOpenHits: openWishHits,
+    currentFilters: session.filters,
+    openMenu: setMenu,
+    claims: autoDownloads.claims,
+    onApprove: approveAuto,
+    onReject: autoDownloads.reject,
+    onOpenReview: () => go('completed'),
+  };
 
   /* Every URL already on the want list. Both the Dig Bar card and the
      catalogue grid ask "have I saved this one", and computing it once keeps
@@ -538,14 +531,15 @@ export default function App() {
     go('want');
   }, [discover, want, go]);
 
-  /** Wishlist adds happen from three places; keep the behaviour in one. */
+  /** "Keep looking" from three places; one list now, so it lands on the want
+   *  list, title-only and verbatim — the sync registers the wish. */
   const addWish = useCallback((query: string) => {
     const q = query.trim();
-    if (!q || !session.client) return;
-    void session.client.request('wishlist.add', { query: q })
-      .catch((e) => reportFailure('Add to wishlist', e));
-    go('wishlist');
-  }, [session.client, go]);
+    if (!q) return;
+    void want.add([{ artist: '', title: q, sourceKind: 'manual' }])
+      .catch((e) => reportFailure('Add to the want list', e));
+    go('want');
+  }, [want, go]);
 
   const saveSearch = useCallback(() => {
     const q = session.query.trim();
@@ -770,7 +764,7 @@ export default function App() {
         id: 'search.newtab', group: 'Search', label: 'New search tab', shortcut: '⌘T',
         run: () => { setSection('search'); searchTabs.open(); searchRef.current?.focus(); },
       },
-      { id: 'go.wishlist', group: 'Go', label: 'Wishlist', run: go2('wishlist') },
+      { id: 'go.want', group: 'Go', label: 'Want List', shortcut: '⌘8', run: go2('want') },
       { id: 'go.history', group: 'Go', label: 'Search History', run: go2('history') },
       { id: 'go.saved', group: 'Go', label: 'Saved Searches', run: go2('saved') },
       /* Only where there is something to go to, matching the sidebar — a
@@ -840,7 +834,7 @@ export default function App() {
 
     if (session.client) {
       list.push({
-        id: 'wish.add', group: 'Wishlist', label: 'Add this search to the wishlist',
+        id: 'wish.add', group: 'Want List', label: 'Keep looking for this search',
         hint: session.query || undefined,
         run: () => addWish(session.query),
       });
@@ -917,7 +911,7 @@ export default function App() {
           id: 'getto', label: 'Download folder to…',
           run: () => { void chooseFolder('Download to').then((dest) => { if (dest) getFolder(dest); }); },
         }] : []),
-        { id: 'wish', label: 'Add to wishlist',
+        { id: 'wish', label: 'Keep looking for this',
           run: () => addWish(`${r.artist ?? ''} ${r.title}`.trim()) },
         { id: 'copyfolder', label: 'Copy folder path', separated: true, run: copy(r.folderPath) },
         { id: 'copylink', label: 'Copy Soulseek link', run: copy(soulseekUrl(who, r.folderPath, true)) },
@@ -953,7 +947,7 @@ export default function App() {
           run: () => { void chooseFolder('Download to').then((dest) => { if (dest) getFile(dest); }); },
         }] : []),
         { id: 'getfolder', label: 'Download the whole folder', run: getFolder },
-        { id: 'wish', label: 'Add to wishlist', separated: true,
+        { id: 'wish', label: 'Keep looking for this', separated: true,
           run: () => addWish(file.parsed.displayTitle) },
         { id: 'copypath', label: 'Copy file path', separated: true, run: copy(file.path) },
         { id: 'copyname', label: 'Copy file name', run: copy(file.parsed.filename) },
@@ -1022,8 +1016,7 @@ export default function App() {
         client={session.client}
         roomUnread={roomUnread}
         privateUnread={privateUnread}
-        wantPending={want.pendingCount}
-        wishFound={wishHits.unseenCount}
+        wantPending={wishHits.unseenCount}
         hasSessions={sessions.sessions.length > 0}
         hasLabels={labels.labels.length > 0}
         uploadCount={transfers.uploadCount}
@@ -1112,9 +1105,8 @@ export default function App() {
           />
         ) : section === 'want' ? (
           <WantListView
-            want={want}
-            onSearch={searchWant}
-            searchingId={searchingWant?.id ?? null}
+            {...wantRowProps}
+            signedIn={isSignedIn(session.serverState)}
             wantlist={discover.wantlist}
             onFetchWantlist={discover.fetchWantlist}
             onClearWantlist={discover.clearWantlist}
@@ -1163,23 +1155,7 @@ export default function App() {
         ) : section === 'sessions' ? (
           <DigSessionsView
             sessions={sessions}
-            want={want}
-            onSearch={searchWant}
-            searchingId={searchingWant?.id ?? null}
-          />
-        ) : section === 'wishlist' ? (
-          <WishlistView
-            client={session.client}
-            signedIn={isSignedIn(session.serverState)}
-            onSearch={(q) => { setSection('search'); searchTabs.openWith(q); }}
-            onOpenHits={(q) => {
-              const found = wishHits.byQuery[q]?.sources ?? [];
-              setSection('search');
-              if (found.length > 0) searchTabs.showResults(q, found);
-              else searchTabs.openWith(q);
-            }}
-            hits={wishHits}
-            currentFilters={session.filters}
+            rows={wantRowProps}
           />
         ) : section === 'browsing' ? (
           <BrowseView
@@ -1203,7 +1179,7 @@ export default function App() {
             density={views.downloads}
             onDensity={onDensity.downloads}
             autoClaims={autoDownloads.claims}
-            onApproveAuto={autoDownloads.approve}
+            onApproveAuto={approveAuto}
             onRejectAuto={autoDownloads.reject}
             discovery={downloadsDiscovery}
             simple={mode === 'simple'}

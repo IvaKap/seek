@@ -31,7 +31,7 @@ import type { Mode } from './viewMode.ts';
 export type Section =
   | 'search'
   | 'downloads' | 'uploads' | 'completed' | 'failed' | 'stats'
-  | 'history' | 'saved' | 'collections' | 'wishlist' | 'want' | 'sessions' | 'catalog'
+  | 'history' | 'saved' | 'collections' | 'want' | 'sessions' | 'catalog'
   | 'labels'
   | 'followed' | 'browsing'
   | 'chat'
@@ -98,7 +98,7 @@ function Rate({ direction, bytesPerSec }: { direction: 'down' | 'up'; bytesPerSe
 export const Sidebar = memo(function Sidebar({
   active, onSelect, downloadCount, browsingUser, status, client,
   roomUnread = 0, privateUnread = 0, wantPending = 0, hasSessions = false,
-  hasLabels = false, uploadCount = 0, wishFound = 0, mode, onMode,
+  hasLabels = false, uploadCount = 0, mode, onMode,
 }: {
   active: Section;
   onSelect(s: Section): void;
@@ -108,10 +108,8 @@ export const Sidebar = memo(function Sidebar({
   /** Live aggregate rate from the engine. Absent in offline fixture mode. */
   /** For the live rate in the footer, which reads the engine itself. */
   client?: SidecarClient | null;
-  /** Want list entries not yet looked for. Absent, not zero, when there are none. */
+  /** Want list entries that found something you have not looked at yet. */
   wantPending?: number;
-  /** Wishes that have found something you have not looked at yet. */
-  wishFound?: number;
   /** Dig Sessions appears only once one exists — see the note on `browsing`. */
   hasSessions?: boolean;
   /** Labels appears only once a catalogue is watched, for the same reason. */
@@ -187,7 +185,9 @@ export const Sidebar = memo(function Sidebar({
       title: 'Discovery',
       items: [
         { id: 'collections', label: 'Collections', icon: <IconLibrary size={16} /> },
-        // The badge counts entries not yet looked for, and DISAPPEARS at zero
+        // The badge counts entries that found something new — the list keeps
+        // looking while you are elsewhere, so this is how you learn it hit. It
+        // DISAPPEARS at zero
         // rather than showing 0 — a nav item permanently wearing a "0" is
         // noise that trains you to stop reading badges.
         { id: 'want', label: 'Want List', icon: <IconWant size={16} />, shortcut: '⌘8', badge: wantPending || undefined },
@@ -204,9 +204,6 @@ export const Sidebar = memo(function Sidebar({
         ...(hasLabels
           ? [{ id: 'labels' as Section, label: 'Labels & Artists', icon: <IconLabels size={16} /> }]
           : []),
-        /* The badge is the whole point of the wishlist working at all: it runs
-           while you are elsewhere, so this is the only way you learn it hit. */
-        { id: 'wishlist', label: 'Wishlist', icon: <IconSearch size={16} />, badge: wishFound || undefined },
         { id: 'history', label: 'Search History', icon: <IconHistory size={16} /> },
         { id: 'saved', label: 'Saved Searches', icon: <IconLibrary size={16} /> },
       ],

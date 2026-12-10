@@ -86,7 +86,7 @@ export function initialMode(read: Read, earlierRun: readonly string[]): Mode {
 
 /** What a Simple sidebar keeps in front, in the sidebar's usual order. */
 const FRONT: ReadonlySet<string> = new Set([
-  'search', 'downloads', 'completed', 'wishlist', 'collections', 'chat',
+  'search', 'downloads', 'completed', 'want', 'collections', 'chat',
 ]);
 
 /**

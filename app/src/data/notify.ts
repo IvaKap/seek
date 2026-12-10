@@ -17,6 +17,7 @@ import { useEffect, useRef } from 'react';
 import type { TransferGroup } from './transferStore.ts';
 import type { Conversation } from './chatStore.ts';
 import type { WishHit } from './wishHits.ts';
+import type { AutoClaim } from '../../../shared/protocol.ts';
 
 type Permission = 'granted' | 'denied' | 'unknown';
 
@@ -135,7 +136,12 @@ const key = (c: Conversation) => `${c.scope}:${c.target}`;
  * you look. A wish keeps re-running and re-finding the same files; only what
  * is new is worth a notification, the same rule as its badge.
  */
-export function useWishNotifications(byQuery: Record<string, WishHit>): void {
+export function useWishNotifications(
+  byQuery: Record<string, WishHit>,
+  /** Auto-download wishes say nothing on a find — the useful moment is when
+   *  the file is ready (`useReviewNotifications`), not one step earlier. */
+  autoQueries: ReadonlySet<string> = new Set(),
+): void {
   const announced = useRef<Map<string, boolean>>(new Map());
   const primed = useRef(false);
 
@@ -148,12 +154,36 @@ export function useWishNotifications(byQuery: Record<string, WishHit>): void {
     for (const [q, hit] of Object.entries(byQuery)) {
       const was = announced.current.get(q) ?? false;
       announced.current.set(q, hit.unseen);
-      if (!hit.unseen || was) continue;
+      if (!hit.unseen || was || autoQueries.has(q)) continue;
       const n = hit.fresh.length;
       void announce(
-        'Your wishlist found something',
+        'Found on Soulseek',
         `${q} — ${n} new ${n === 1 ? 'file' : 'files'} from ${hit.peerCount} ${hit.peerCount === 1 ? 'person' : 'people'}`,
       );
     }
-  }, [byQuery]);
+  }, [byQuery, autoQueries]);
+}
+
+/**
+ * An auto-download that finished and is waiting for you: the one moment in the
+ * loop that needs a person. Once per file, primed on first pass so a restart
+ * does not re-announce what was already waiting.
+ */
+export function useReviewNotifications(
+  claims: AutoClaim[],
+  loaded: boolean,
+  label: (query: string) => string,
+): void {
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const ready = claims.filter((c) => c.status === 'awaiting-review');
+    const keys = ready.map((c) => `${c.query}\u0000${c.user}\u0000${c.path}`);
+    if (seen.current === null) { seen.current = new Set(keys); return; }
+    ready.forEach((c, i) => {
+      if (seen.current!.has(keys[i])) return;
+      seen.current!.add(keys[i]);
+      void announce('Ready to review', `${label(c.query)} — downloaded from ${c.user}. Keep it or try another copy.`);
+    });
+  }, [claims, loaded, label]);
 }

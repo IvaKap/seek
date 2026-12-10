@@ -59,6 +59,8 @@ export interface WantSession {
   /** The Soulseek query an entry implies. */
   queryFor(entry: WantEntry): string;
   enabled: boolean;
+  /** The sidecar has answered once. Before that, empty means unknown. */
+  loaded: boolean;
 }
 
 const BLANK: Omit<WantEntry, 'artist' | 'title'> = {
@@ -109,14 +111,16 @@ export function resultsMatch(
 
 export function useWant(client: SidecarClient | null): WantSession {
   const [entries, setEntries] = useState<WantEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (!client) return;
     const off = client.on('want.changed', (data) => {
       setEntries((data as { entries: WantEntry[] }).entries ?? []);
+      setLoaded(true);
     });
     const stop = readUntilAnswered<{ entries: WantEntry[] }>(
-      client, 'want.list', undefined, (r) => setEntries(r.entries ?? []),
+      client, 'want.list', undefined, (r) => { setEntries(r.entries ?? []); setLoaded(true); },
     );
     return () => { off(); stop(); };
   }, [client]);
@@ -162,5 +166,6 @@ export function useWant(client: SidecarClient | null): WantSession {
     update,
     queryFor: queryForEntry,
     enabled: Boolean(client),
+    loaded,
   };
 }

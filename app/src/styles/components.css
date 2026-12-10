@@ -4611,3 +4611,9 @@
   .dlf__head, .dlf__row { grid-template-columns: minmax(0, 1fr) 4.5rem minmax(6rem, 10rem); }
   .dlf__files { display: none; }
 }
+
+/* One list: what an entry is doing, at the right edge of its row. */
+.want__looking { color: var(--text-quaternary); font-size: var(--fs-micro); white-space: nowrap; }
+.want__auto { color: var(--accent); }
+.want[data-unseen='true'] .want__title { font-weight: var(--fw-semibold); }
+.wants__group > summary { cursor: default; list-style: none; }

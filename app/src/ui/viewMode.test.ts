@@ -50,18 +50,18 @@ describe('each screen remembers its density per mode', () => {
 });
 
 describe("Simple's sidebar", () => {
-  const items = ['search', 'downloads', 'uploads', 'stats', 'wishlist', 'messages', 'browsing']
+  const items = ['search', 'downloads', 'uploads', 'stats', 'want', 'messages', 'browsing']
     .map((id) => ({ id, badge: undefined as number | undefined }));
 
   it('keeps the everyday entries in front and the rest behind More', () => {
     const { front, more } = splitSimple(items, 'search');
-    expect(front.map((i) => i.id)).toEqual(['search', 'downloads', 'wishlist']);
+    expect(front.map((i) => i.id)).toEqual(['search', 'downloads', 'want']);
     expect(more.map((i) => i.id)).toEqual(['uploads', 'stats', 'messages', 'browsing']);
   });
 
   it('never hides news or the screen you are on', () => {
     const withNews = items.map((i) => (i.id === 'messages' ? { ...i, badge: 2 } : i));
     const { front } = splitSimple(withNews, 'stats');
-    expect(front.map((i) => i.id)).toEqual(['search', 'downloads', 'stats', 'wishlist', 'messages']);
+    expect(front.map((i) => i.id)).toEqual(['search', 'downloads', 'stats', 'want', 'messages']);
   });
 });

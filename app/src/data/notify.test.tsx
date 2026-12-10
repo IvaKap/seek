@@ -15,7 +15,7 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
   sendNotification: (n: { title: string; body: string }) => { sent.push(n); },
 }));
 
-const { useChatNotifications, useWishNotifications } = await import('./notify.ts');
+const { useChatNotifications, useReviewNotifications, useWishNotifications } = await import('./notify.ts');
 import type { ChatMessage, Conversation } from './chatStore.ts';
 import type { WishHit } from './wishHits.ts';
 
@@ -81,5 +81,38 @@ describe('useWishNotifications', () => {
     rerender({ byQuery: { drexciya: hit(true, 5) } });   // more in the same run
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].body).toBe('drexciya — 3 new files from 2 people');
+  });
+});
+
+describe('useReviewNotifications', () => {
+  const claim = (status: string, path = 'a.flac') =>
+    ({ query: 'burial archangel', user: 'dj', transferId: 't', path, status }) as never;
+  const label = () => 'Burial – Archangel';
+
+  it('announces a file that becomes ready, not those waiting from before', async () => {
+    const { rerender } = renderHook(
+      ({ claims, loaded }) => useReviewNotifications(claims, loaded, label),
+      { initialProps: { claims: [] as never[], loaded: false } },
+    );
+    rerender({ claims: [claim('awaiting-review', 'old.flac')], loaded: true });
+    rerender({ claims: [claim('awaiting-review', 'old.flac'), claim('downloading')], loaded: true });
+    expect(sent).toEqual([]);
+    rerender({ claims: [claim('awaiting-review', 'old.flac'), claim('awaiting-review')], loaded: true });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].title).toBe('Ready to review');
+    expect(sent[0].body).toContain('Burial – Archangel');
+  });
+});
+
+describe('useWishNotifications with auto-download', () => {
+  it('stays quiet on a find for an auto wish', async () => {
+    const hit = (unseen: boolean) => ({ sources: [], fresh: [{}], unseen, peerCount: 1 }) as unknown as WishHit;
+    const { rerender } = renderHook(
+      ({ by }) => useWishNotifications(by, new Set(['auto wish'])),
+      { initialProps: { by: { 'auto wish': hit(false) } } },
+    );
+    rerender({ by: { 'auto wish': hit(true) } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent).toEqual([]);
   });
 });

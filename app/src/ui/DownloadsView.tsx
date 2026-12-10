@@ -169,7 +169,7 @@ function AutoReview({
                   className="btn btn--primary pressable"
                   onClick={() => onApprove?.(c.query)}
                 >
-                  Approve
+                  Keep
                 </button>
                 <button
                   type="button"
@@ -177,7 +177,7 @@ function AutoReview({
                   title="Not this copy: keep looking for another. The file stays in your download folder."
                   onClick={() => onReject?.(c.query)}
                 >
-                  Reject
+                  Try another
                 </button>
               </div>
             </div>

@@ -17,8 +17,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionSummary, SessionsSession } from '../data/sessionStore.ts';
 import { sessionName } from '../data/sessionStore.ts';
-import type { WantEntry, WantSession, WantStatus } from '../data/wantStore.ts';
+import type { WantEntry, WantStatus } from '../data/wantStore.ts';
 import { WantRows } from './WantListView.tsx';
+import type { WantRowsProps } from './WantListView.tsx';
 import { IconChevronRight, IconEmpty } from '../icons/index.tsx';
 import { since } from '../domain/format.ts';
 
@@ -134,12 +135,10 @@ function SessionCard({
 }
 
 export function DigSessionsView({
-  sessions, want, onSearch, searchingId,
+  sessions, rows,
 }: {
   sessions: SessionsSession;
-  want: WantSession;
-  onSearch(entry: WantEntry): void;
-  searchingId: string | null;
+  rows: WantRowsProps;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const open = sessions.sessions.find((s) => s.id === openId) ?? null;
@@ -204,12 +203,7 @@ export function DigSessionsView({
             </div>
           ) : (
             <div className="wants">
-              <WantRows
-                entries={open.entries}
-                want={want}
-                onSearch={onSearch}
-                searchingId={searchingId}
-              />
+              <WantRows entries={open.entries} rows={rows} />
             </div>
           )}
         </div>

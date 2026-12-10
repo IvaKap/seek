@@ -15,39 +15,136 @@
  */
 
 import { useMemo, useState } from 'react';
-import type { WantEntry, WantSession, WantStatus } from '../data/wantStore.ts';
+import type { WantEntry, WantSession } from '../data/wantStore.ts';
 import type { WantlistState } from '../data/discoverStore.ts';
+import type { WishLink } from '../data/wantWishSync.ts';
+import type { WishHits } from '../data/wishHits.ts';
+import type { Filters, WishFilters } from '../domain/types.ts';
+import type { MenuItem, MenuRequest } from './ContextMenu.tsx';
+import type { AutoClaim } from '../../../shared/protocol.ts';
 import { wantlistEntries } from '../domain/wantlistImport.ts';
+import { describeFilters } from '../domain/wishFilters.ts';
 import { since } from '../domain/format.ts';
 import { PROVIDER_LABEL } from '../domain/discoverUrl.ts';
 import type { UrlProvider } from '../domain/discoverUrl.ts';
 import {
-  IconClose, IconDiscogs, IconEmpty, IconRelease, IconSearch, SourceIcon,
+  IconDiscogs, IconEmpty, IconRelease, IconSearch, SourceIcon,
 } from '../icons/index.tsx';
 
-/** Groups, in loop order. A status with no entries renders nothing at all. */
-const GROUPS: Array<{ status: WantStatus; label: string; hint: string }> = [
-  { status: 'pending', label: 'To find', hint: 'Not looked for yet' },
-  { status: 'searching', label: 'Searching', hint: '' },
-  { status: 'found', label: 'Found on Soulseek', hint: 'Search again to download' },
-  { status: 'downloaded', label: 'Downloaded', hint: '' },
-  { status: 'not_found', label: 'Nothing found yet', hint: 'Worth retrying another day' },
-];
-
-function Row({
-  entry, want, onSearch, busy,
-}: {
-  entry: WantEntry;
+/** Everything a row needs; App builds it once and both screens share it. */
+export interface WantRowsProps {
   want: WantSession;
-  onSearch(entry: WantEntry): void;
-  busy: boolean;
-}) {
+  link: WishLink;
+  hits: WishHits;
+  /** The wish's own results, ranked — or a live search if it has none yet. */
+  onOpenHits(query: string): void;
+  /** The search screen's filters, offered as a wish's starting point. */
+  currentFilters: Filters;
+  openMenu(request: MenuRequest): void;
+  /** Auto-download's ledger: what is downloading, and what waits for you. */
+  claims: AutoClaim[];
+  /** Keep the downloaded copy — the entry becomes "Got it". */
+  onApprove(query: string): void;
+  /** Not this copy: drop it and keep looking. */
+  onReject(query: string): void;
+  /** Where the spectrogram is, for a closer look before deciding. */
+  onOpenReview(): void;
+}
+
+/** The claim this entry's wish holds, if any. Skipped copies hold nothing. */
+function claimOf(query: string | undefined, claims: AutoClaim[]): AutoClaim | undefined {
+  if (!query) return undefined;
+  return claims.find((c) => c.query === query && c.status !== 'skipped');
+}
+
+/** Reads after "every", so it keeps seconds and hours. */
+function span(seconds: number): string {
+  if (seconds < 120) return `${seconds} seconds`;
+  const m = Math.round(seconds / 60);
+  if (m < 120) return `${m} minutes`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} hours` : `${Math.round(h / 24)} days`;
+}
+
+/**
+ * Upstream searches ONE wish per interval, in turn (search.py
+ * `_do_next_wishlist_search`), so with 35 entries each comes round every 35
+ * intervals — "every 12 minutes" would promise far more.
+ */
+function cadence(intervalSeconds: number, count: number): string {
+  if (intervalSeconds <= 0 || count === 0) return 'Seek keeps looking for everything here while it is open.';
+  if (count === 1) return `Seek keeps looking every ${span(intervalSeconds)} while it is open.`;
+  return `Seek keeps looking while it is open — each one comes round about every `
+    + `${span(intervalSeconds * count)}.`;
+}
+
+/** `Filters` is UI-shaped and holds a Set; the wire cannot. */
+function toWire(f: Filters): WishFilters {
+  return { ...f, formats: [...f.formats] };
+}
+
+/** -1 ready to review · 0 new finds · 1 has copies · 2 still looking · 3 got it. */
+function rank(entry: WantEntry, p: WantRowsProps): number {
+  if (entry.status === 'downloaded') return 3;
+  const wish = p.link.wishFor(entry);
+  const claim = claimOf(wish?.query, p.claims);
+  if (claim?.status === 'awaiting-review') return -1;
+  if (claim) return 0;
+  const hit = wish ? p.hits.byQuery[wish.query] : undefined;
+  if (hit?.unseen) return 0;
+  return (hit?.sources.length ?? 0) > 0 ? 1 : 2;
+}
+
+function Row({ entry, p }: { entry: WantEntry; p: WantRowsProps }) {
   const source = entry.sourceKind === 'manual' || entry.sourceKind === 'fingerprint'
     ? null
     : PROVIDER_LABEL[entry.sourceKind as UrlProvider];
+  const wish = p.link.wishFor(entry);
+  const hit = wish ? p.hits.byQuery[wish.query] : undefined;
+  const found = hit?.sources.length ?? 0;
+  const fresh = hit?.fresh.length ?? 0;
+  const done = entry.status === 'downloaded';
+  const claim = claimOf(wish?.query, p.claims);
+  const query = wish?.query ?? p.want.queryFor(entry);
+
+  const menu = (x: number, y: number) => {
+    const items: MenuItem[] = [
+      { id: 'now', label: 'Search now', run: () => p.onOpenHits(query) },
+    ];
+    if (wish) {
+      items.push({
+        id: 'auto',
+        label: wish.auto ? 'Stop auto-downloading' : 'Auto-download when found',
+        hint: 'held for review',
+        run: () => p.link.setAuto(wish.query, !wish.auto),
+      });
+      items.push(wish.filters
+        ? { id: 'filters', label: 'Clear filters', run: () => p.link.setFilters(wish.query, null) }
+        : {
+          id: 'filters', label: 'Use current search filters',
+          run: () => p.link.setFilters(wish.query, toWire(p.currentFilters)),
+        });
+    }
+    items.push(done
+      ? { id: 'undone', label: 'Keep looking again', separated: true,
+        run: () => p.want.update(entry.id, { status: 'pending' }) }
+      : { id: 'done', label: 'Mark as got it', separated: true,
+        run: () => p.want.update(entry.id, { status: 'downloaded' }) });
+    if (entry.sourceUrl) {
+      const url = entry.sourceUrl;
+      items.push({ id: 'link', label: 'Open link', run: () => window.open(url, '_blank', 'noopener,noreferrer') });
+    }
+    items.push({ id: 'remove', label: 'Remove', danger: true, separated: true, run: () => p.link.remove(entry) });
+    p.openMenu({ x, y, title: entry.album ?? entry.title, items });
+  };
 
   return (
-    <li className="want" data-status={entry.status}>
+    <li
+      className="want"
+      data-status={entry.status}
+      data-unseen={fresh > 0 ? 'true' : undefined}
+      onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}
+    >
       <span className="want__art" aria-hidden>
         {entry.artworkUri
           ? <img className="want__img" src={entry.artworkUri} alt="" />
@@ -66,40 +163,61 @@ function Row({
           <span>{since(entry.addedAt)}</span>
           {entry.label && <><span>·</span><span>{entry.label}</span></>}
           {entry.year !== null && <><span>·</span><span className="tnum">{entry.year}</span></>}
-          {entry.tracklist.length > 0 && (
-            <><span>·</span><span className="tnum">{entry.tracklist.length} tracks</span></>
-          )}
+          {wish?.filters && <><span>·</span><span className="wish__filters">{describeFilters(wish.filters)}</span></>}
+          {wish?.auto && <><span>·</span><span className="want__auto">auto</span></>}
         </span>
       </span>
 
       <span className="want__actions">
-        <button
-          type="button"
-          className="btn pressable"
-          disabled={busy}
-          title={busy ? 'Another want list search is running' : 'Search Soulseek for this'}
-          onClick={() => !busy && onSearch(entry)}
-        >
-          {entry.status === 'not_found' ? 'Retry' : 'Search'}
-        </button>
-        {entry.sourceUrl && (
-          <a
-            className="verify pressable want__link"
-            href={entry.sourceUrl}
-            target="_blank"
-            rel="noreferrer noopener"
-            title={entry.sourceUrl}
+        {done ? (
+          <span className="wish__found">Got it</span>
+        ) : claim?.status === 'awaiting-review' ? (
+          <>
+            <button
+              type="button"
+              className="wish__found wish__found--new pressable"
+              title={`Downloaded from ${claim.user}. Opens it with its spectrogram.`}
+              onClick={p.onOpenReview}
+            >
+              Ready
+            </button>
+            <button type="button" className="btn btn--primary pressable" onClick={() => p.onApprove(claim.query)}>
+              Keep
+            </button>
+            <button
+              type="button"
+              className="btn pressable"
+              title="Not this copy: Seek keeps looking for another."
+              onClick={() => p.onReject(claim.query)}
+            >
+              Try another
+            </button>
+          </>
+        ) : claim ? (
+          <span className="want__looking" title={`From ${claim.user}`}>Downloading…</span>
+        ) : found > 0 ? (
+          <button
+            type="button"
+            className={fresh > 0 ? 'wish__found wish__found--new pressable' : 'wish__found pressable'}
+            title={`${found} files from ${hit?.peerCount ?? 0} people. Shows them, best first.`}
+            onClick={() => p.onOpenHits(query)}
           >
-            Open link
-          </a>
+            <span className="tnum">{fresh > 0 ? fresh : found}</span>
+            {fresh > 0 ? ' new' : found === 1 ? ' copy' : ' copies'}
+          </button>
+        ) : (
+          <span className="want__looking">Looking</span>
         )}
         <button
           type="button"
           className="want__remove pressable"
-          aria-label={`Remove ${entry.title} from the want list`}
-          onClick={() => want.remove([entry.id])}
+          aria-label={`More for ${entry.title}`}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            menu(r.left, r.bottom + 4);
+          }}
         >
-          <IconClose size={13} painted={1.5} />
+          ⋯
         </button>
       </span>
     </li>
@@ -107,48 +225,38 @@ function Row({
 }
 
 /**
- * The grouped rows, on their own so a digging session can show its own
- * entries in exactly the same shape. A session is a lens onto the want list,
- * not a second list, and rendering it with a second component is how the two
- * drift apart.
+ * One list, found first: new finds, then things with copies, then still
+ * looking (newest first), with what you already got folded away at the
+ * bottom. A digging session renders its own entries through this too.
  */
-export function WantRows({
-  entries, want, onSearch, searchingId,
-}: {
-  entries: WantEntry[];
-  want: WantSession;
-  onSearch(entry: WantEntry): void;
-  searchingId: string | null;
-}) {
-  const grouped = useMemo(
-    () => GROUPS
-      .map((g) => ({ ...g, items: entries.filter((e) => e.status === g.status) }))
-      .filter((g) => g.items.length > 0),
-    [entries],
+export function WantRows({ entries, rows }: { entries: WantEntry[]; rows: WantRowsProps }) {
+  const sorted = useMemo(
+    () => entries
+      .map((e) => ({ e, r: rank(e, rows) }))
+      .sort((a, b) => a.r - b.r || b.e.addedAt - a.e.addedAt),
+    [entries, rows],
   );
+  const live = sorted.filter((x) => x.r < 3).map((x) => x.e);
+  const got = sorted.filter((x) => x.r === 3).map((x) => x.e);
 
   return (
     <>
-      {grouped.map((g) => (
-        <section className="wants__group" key={g.status}>
-          <h2 className="wants__head">
-            <span>{g.label}</span>
-            <span className="wants__count tnum">{g.items.length}</span>
-            {g.hint && <span className="wants__hint">{g.hint}</span>}
-          </h2>
+      {live.length > 0 && (
+        <ul className="wants__list">
+          {live.map((entry) => <Row key={entry.id} entry={entry} p={rows} />)}
+        </ul>
+      )}
+      {got.length > 0 && (
+        <details className="wants__group">
+          <summary className="wants__head">
+            <span>Got it</span>
+            <span className="wants__count tnum">{got.length}</span>
+          </summary>
           <ul className="wants__list">
-            {g.items.map((entry) => (
-              <Row
-                key={entry.id}
-                entry={entry}
-                want={want}
-                onSearch={onSearch}
-                busy={searchingId !== null && searchingId !== entry.id}
-              />
-            ))}
+            {got.map((entry) => <Row key={entry.id} entry={entry} p={rows} />)}
           </ul>
-        </section>
-      ))}
+        </details>
+      )}
     </>
   );
 }
@@ -261,19 +369,16 @@ function DiscogsImport({
 }
 
 export function WantListView({
-  want, onSearch, searchingId, wantlist, onFetchWantlist, onClearWantlist, onOpenSettings,
-}: {
-  want: WantSession;
-  /** Runs the search in the Search view and reports the outcome back. */
-  onSearch(entry: WantEntry): void;
-  /** The entry whose search is in flight, if any. One at a time, on purpose. */
-  searchingId: string | null;
+  signedIn, wantlist, onFetchWantlist, onClearWantlist, onOpenSettings, ...rows
+}: WantRowsProps & {
+  signedIn: boolean;
   /** The fetched Discogs wantlist, before anything is added. */
   wantlist?: WantlistState | null;
   onFetchWantlist?(): void;
   onClearWantlist?(): void;
   onOpenSettings?(): void;
 }) {
+  const { want } = rows;
   const [filter, setFilter] = useState('');
 
   const matching = useMemo(() => {
@@ -290,8 +395,9 @@ export function WantListView({
       <header data-tauri-drag-region="deep" className="header header--plain">
         <h1 className="pane__title">Want List</h1>
         <p className="pane__subtitle">
-          Music you meant to look for. Nothing here searches on its own —
-          that is what the Wishlist does.
+          {signedIn
+            ? cadence(rows.link.intervalSeconds, rows.link.wishCount)
+            : 'Sign in and Seek keeps looking for everything here.'}
         </p>
         <div className="wants__tools">
           {want.entries.length > 0 && (
@@ -323,7 +429,8 @@ export function WantListView({
             <p className="empty__title">Nothing on the list</p>
             <p className="empty__body">
               Paste a YouTube, Bandcamp or Discogs link into the search field and
-              press ⌥↵ to keep it for later instead of searching straight away.
+              press ⌥↵, or right-click any result and choose Keep looking. Seek
+              searches for it on its own and notifies you when it turns up.
             </p>
           </div>
         ) : matching.length === 0 ? (
@@ -337,12 +444,7 @@ export function WantListView({
           </div>
         ) : (
           <div className="wants">
-            <WantRows
-              entries={matching}
-              want={want}
-              onSearch={onSearch}
-              searchingId={searchingId}
-            />
+            <WantRows entries={matching} rows={rows} />
           </div>
         )}
       </div>
