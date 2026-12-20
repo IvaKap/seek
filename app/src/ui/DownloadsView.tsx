@@ -160,7 +160,7 @@ function AutoReview({
               <div className="autorev__meta">
                 <span className="autorev__title" title={c.path}>{fileName(c.path)}</span>
                 <span className="autorev__sub">
-                  for \u201c{c.query}\u201d \u00b7 from {c.user}
+                  for “{c.query}” · from {c.user}
                 </span>
               </div>
               <div className="autorev__actions">
@@ -174,7 +174,7 @@ function AutoReview({
                 <button
                   type="button"
                   className="btn pressable"
-                  title="Not this copy: keep looking for another. The file stays in your download folder."
+                  title="Not this file: keep looking for a different one, and never take this one again. The file stays in your download folder."
                   onClick={() => onReject?.(c.query)}
                 >
                   Try another

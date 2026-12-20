@@ -26,8 +26,8 @@ import type { SidecarClient } from './sidecarClient.ts';
 import type { WishHits } from './wishHits.ts';
 import type { Transfer } from './transferStore.ts';
 import { isCancelled, isFailed } from './transferStore.ts';
-import { planAutoDownloads, skipKey } from '../domain/autoWishlist.ts';
-import type { DownloadPrefs } from '../domain/preferences.ts';
+import { failsCutoff, planAutoDownloads, skipKey } from '../domain/autoWishlist.ts';
+import type { AutoRules } from '../domain/autoWishlist.ts';
 import type { AutoClaim, AutoClaimList, Wish, WishlistState } from '../../../shared/protocol.ts';
 import { readUntilAnswered, reportFailure } from './failures.ts';
 
@@ -40,15 +40,24 @@ const MAX_INFLIGHT = 3;
  *  slot for the next one. */
 const DOWNLOADING = 'downloading';
 const AWAITING = 'awaiting-review';
-/** A file rejected at review, or one that failed to download. Kept in the
- *  ledger so the planner never picks it again for that wish, but it holds
- *  neither the wish nor a slot. Dropped with everything else when the wish is
- *  removed or approved. */
+/** Finished, and its spectrum is being read. Holds the wish, not a slot. */
+const ANALYSING = 'analysing';
+/** A copy that failed to arrive, and a file that was turned down. Both stay in
+ *  the ledger so the planner never picks them again for that wish, but hold
+ *  neither the wish nor a slot. The difference: a failure says nothing about
+ *  the file, so only that peer's copy is out; a rejected FILE is out whoever
+ *  offers it. Dropped with everything else when the wish is removed or kept. */
 const SKIPPED = 'skipped';
+const REJECTED = 'rejected';
+const isPast = (c: AutoClaim) => c.status === SKIPPED || c.status === REJECTED;
 
-/** How many skipped files are remembered per wish. Past this the oldest go —
- *  a wish rejected that often has bigger problems than one stale entry. */
-const SKIP_CAP = 25;
+/** How many past files are remembered per wish; past this the oldest go. High,
+ *  because a forgotten rejection is downloaded again. */
+const SKIP_CAP = 200;
+
+/** Ask again for a spectrum that has not come: an answer lost to an engine
+ *  restart would otherwise hold the claim for ever. */
+const REASK_MS = 60_000;
 
 /**
  * How long a claim may wait for its download to appear before it is given up.
@@ -80,6 +89,9 @@ interface TransfersView {
   clear(ids: string[]): void;
 }
 interface AnalysisView {
+  byTransfer: Map<string, {
+    state: 'running' | 'done' | 'failed'; result?: { cutoffHz: number | null };
+  }>;
   analyseTransfer(transferId: string): void;
 }
 
@@ -99,8 +111,8 @@ export function useAutoDownloads(
   wishHits: WishHits,
   transfers: TransfersView,
   analysis: AnalysisView,
-  /** Settings → Downloads, applied as they are to a manual Get. */
-  rules?: DownloadPrefs,
+  /** Settings → Downloads, the general rules and the auto-download ones. */
+  rules?: AutoRules,
   /** Signed in. Nothing is started while offline: every enqueue would be
    *  refused, and each refusal used to cost the wish one of its candidates. */
   online = true,
@@ -108,6 +120,12 @@ export function useAutoDownloads(
   const [wishes, setWishes] = useState<Wish[]>([]);
   /** The wishes as last reported, or null before the first report. */
   const wishQueries = useRef<Set<string> | null>(null);
+  /** Kept, and not yet gone from the wishlist. Dropping the claim frees the
+   *  wish at once, but the engine confirms its removal a moment later; in
+   *  between, the planner used to fetch another copy of what you just kept. */
+  const ended = useRef<Set<string>>(new Set());
+  /** When each transfer's spectrum was last asked for. */
+  const askedAt = useRef<Map<string, number>>(new Map());
   const [claims, setClaims] = useState<AutoClaim[]>([]);
   /* Until the ledger has loaded, acting would re-download everything already
      awaiting review from a previous session. State, not a ref, so the effects
@@ -131,6 +149,7 @@ export function useAutoDownloads(
     const apply = (items: Wish[]) => {
       setWishes(items);
       wishQueries.current = new Set(items.map((w) => w.query));
+      ended.current.forEach((q) => { if (!wishQueries.current!.has(q)) ended.current.delete(q); });
       setClaims((prev) => {
         const kept = prev.filter((c) => wishQueries.current!.has(c.query));
         return kept.length === prev.length ? prev : kept;
@@ -179,19 +198,20 @@ export function useAutoDownloads(
   // The reaction: start downloads for eligible wishes as results arrive.
   useEffect(() => {
     if (!client || !loaded || !online) return;
-    const live = claims.filter((c) => c.status !== SKIPPED);
-    const claimed = new Set(live.map((c) => c.query));
+    const live = claims.filter((c) => !isPast(c));
+    const claimed = new Set([...live.map((c) => c.query), ...ended.current]);
     const slotsFree = MAX_INFLIGHT - live.filter((c) => c.status === DOWNLOADING).length;
     if (slotsFree <= 0) return;
     const skipped = new Set(
-      claims.filter((c) => c.status === SKIPPED).map((c) => skipKey(c.query, c.user, c.path)),
+      claims.filter(isPast).map((c) => skipKey(c.query, c.user, c.path)),
     );
 
     const sourcesByQuery = Object.fromEntries(
       Object.entries(wishHits.byQuery).map(([query, hit]) => [query, hit.sources]),
     );
 
-    const plan = planAutoDownloads(wishes, sourcesByQuery, claimed, slotsFree, skipped, rules);
+    const plan = planAutoDownloads(wishes, sourcesByQuery, claimed, slotsFree, skipped, rules,
+      claims.filter((c) => c.status === REJECTED));
     if (plan.length === 0) return;
 
     for (const item of plan) {
@@ -204,6 +224,8 @@ export function useAutoDownloads(
         user: item.source.user,
         transferId: '',
         path: item.source.path,
+        size: item.source.size,
+        bitrate: item.source.bitrate ?? 0,
         status: DOWNLOADING,
       })),
     ]);
@@ -211,17 +233,18 @@ export function useAutoDownloads(
 
   // A claim that is waiting needs a clock: if its transfer never appears,
   // nothing else will change to re-run the check below.
-  const waiting = claims.some((c) => c.status === DOWNLOADING && !c.transferId);
+  const waiting = claims.some((c) => (c.status === DOWNLOADING && !c.transferId) || c.status === ANALYSING);
   useEffect(() => {
     if (!waiting) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [waiting]);
 
-  // When a claimed download finishes, analyse it and hand it to review. The
-  // transfer is found by its natural key (user + path); the spectrogram then
-  // computes in the background and the review card shows it when ready, exactly
-  // as the manual Verify does — the automation never reads the verdict itself.
+  // When a claimed download finishes, analyse it, then hand it to review. The
+  // transfer is found by its natural key (user + path). One number is read from
+  // the result — where the spectrum stops, against the limit in Settings — and
+  // a file under it is passed over. Everything else, an unreadable file
+  // included, goes to a person: nothing here ever approves.
   useEffect(() => {
     if (!client || !loaded) return;
     // The real clock, not `now`: `now` only wakes this effect up, and can be
@@ -229,7 +252,25 @@ export function useAutoDownloads(
     const at = Date.now();
     let changed = false;
     const next: AutoClaim[] = [];
+    const ask = (id: string) => {
+      if (at - (askedAt.current.get(id) ?? 0) < REASK_MS) return;
+      askedAt.current.set(id, at);
+      analysis.analyseTransfer(id);
+    };
     for (const c of claims) {
+      const entry = c.transferId ? analysis.byTransfer.get(c.transferId) : undefined;
+      if (c.status === ANALYSING) {
+        if (!entry) ask(c.transferId);
+        if (!entry || entry.state === 'running') { next.push(c); continue; }
+        // The row stays in Completed when passed over: the file is still on
+        // disk, and one nobody can see is worse than one more line.
+        const bad = failsCutoff(entry.result?.cutoffHz ?? null, rules?.autoMinCutoffKhz ?? 0);
+        next.push({ ...c, status: bad ? REJECTED : AWAITING });
+        changed = true;
+        continue;
+      }
+      // Spectra are not stored, so after a restart the review card needs one.
+      if (c.status === AWAITING && c.transferId && !entry) ask(c.transferId);
       if (c.status !== DOWNLOADING) { next.push(c); continue; }
       const natural = `${c.user}\n${c.path}`;
       const t = transfers.all.find((x) => x.username === c.user && x.path === c.path);
@@ -251,8 +292,8 @@ export function useAutoDownloads(
       missingSince.current.delete(natural);
       if (t.state === 'finished') {
         failingSince.current.delete(natural);
-        analysis.analyseTransfer(t.id);
-        next.push({ ...c, transferId: t.id, status: AWAITING });
+        ask(t.id);
+        next.push({ ...c, transferId: t.id, status: ANALYSING });
         changed = true;
       } else if (TRANSIENT.has(t.state)) {
         const since = failingSince.current.get(natural) ?? at;
@@ -279,12 +320,13 @@ export function useAutoDownloads(
       }
     }
     if (changed) persist(capSkips(next));
-  }, [client, loaded, claims, transfers, analysis, persist, now]);
+  }, [client, loaded, claims, transfers, analysis, persist, now, rules]);
 
   // Approve: keep the file — it becomes an ordinary completed download once its
   // claim is gone — and end the wish, which is answered. wishlist.remove also
   // drops the server-side claim and the auto flag; we drop our copy to match.
   const approve = useCallback((query: string) => {
+    ended.current.add(query);
     void client?.request('wishlist.remove', { query })
       .catch((e) => reportFailure('Finish the wish', e));
     persist(claims.filter((c) => c.query !== query));
@@ -292,24 +334,24 @@ export function useAutoDownloads(
 
   // Reject: discard this copy and resume. The wish and its auto flag stay, so
   // the next run looks for another copy — and this one is remembered as
-  // skipped, because the planner reads the same results and would otherwise
-  // choose it again at once.
+  // rejected, because the planner reads the same results and would otherwise
+  // choose it again at once, or take the same file from the next person.
   const reject = useCallback((query: string) => {
-    const claim = claims.find((c) => c.query === query && c.status !== SKIPPED);
+    const claim = claims.find((c) => c.query === query && !isPast(c));
     if (claim?.transferId) transfers.clear([claim.transferId]);
-    persist(capSkips(claims.map((c) => (c === claim ? { ...c, status: SKIPPED } : c))));
+    persist(capSkips(claims.map((c) => (c === claim ? { ...c, status: REJECTED } : c))));
   }, [claims, transfers, persist]);
 
   return { claims, loaded, approve, reject };
 }
 
-/** Keep at most SKIP_CAP skipped entries per wish, dropping the oldest. */
+/** Keep at most SKIP_CAP past entries per wish, dropping the oldest. */
 function capSkips(claims: AutoClaim[]): AutoClaim[] {
   const counts = new Map<string, number>();
   const keep = new Array<boolean>(claims.length).fill(true);
   for (let i = claims.length - 1; i >= 0; i -= 1) {
     const c = claims[i];
-    if (c.status !== SKIPPED) continue;
+    if (!isPast(c)) continue;
     const n = (counts.get(c.query) ?? 0) + 1;
     counts.set(c.query, n);
     if (n > SKIP_CAP) keep[i] = false;

@@ -447,6 +447,7 @@ def _event_samples():
             "autoConnect": True, "hasCredentials": True, "username": "iva",
             "preferLossless": False, "minBitrate": 0,
             "rejectTranscodes": False, "autoOrganise": False,
+            "autoLosslessOnly": False, "autoMinBitrate": 192, "autoMinCutoffKhz": 17,
             "externalLookups": True, "discogsToken": False,
             "artworkCacheMb": 500, "embedArtwork": True, "writeCoverFile": False,
             "autoDigSessions": True, "checkUpdates": True,

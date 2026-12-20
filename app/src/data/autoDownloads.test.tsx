@@ -15,13 +15,19 @@ import type { SidecarClient } from './sidecarClient.ts';
 import type { WishHits, WishHit } from './wishHits.ts';
 import type { Transfer } from './transferStore.ts';
 import { adaptSearchResult } from './adapt.ts';
+import type { AutoRules } from '../domain/autoWishlist.ts';
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
 
-const analysisStub = () => ({ analyseTransfer: vi.fn() });
+type Spectra = Parameters<typeof useAutoDownloads>[3]['byTransfer'];
+const analysisStub = (byTransfer: Spectra = new Map()) => ({ analyseTransfer: vi.fn(), byTransfer });
+const RULES: AutoRules = {
+  preferLossless: false, minBitrate: 0, rejectTranscodes: false,
+  autoLosslessOnly: false, autoMinBitrate: 0, autoMinCutoffKhz: 17,
+};
 const transfersOf = (all: Transfer[] = []) =>
   ({ enqueue: vi.fn(() => Promise.resolve()), all, clear: vi.fn() });
 
@@ -68,7 +74,7 @@ function fakeClient(over: {
 function twoCopies(query: string): WishHit {
   const a = hit(query, '01.flac');
   const b = hit(query, '01 (other rip).flac');
-  const lower = { ...b.sources[0], user: 'b-peer', score: a.sources[0].score - 1 };
+  const lower = { ...b.sources[0], user: 'b-peer', size: 41_000_000, score: a.sources[0].score - 1 };
   return { ...a, sources: [a.sources[0], lower], fresh: [a.sources[0], lower] };
 }
 
@@ -140,7 +146,7 @@ describe('useAutoDownloads', () => {
     expect(transfers.enqueue).not.toHaveBeenCalled();
   });
 
-  it('analyses a finished claim and moves it to awaiting-review', async () => {
+  it('analyses a finished claim, holding it until the spectrum is read', async () => {
     const path = 'music\\Drexciya\\01.flac';
     const { client, sent } = fakeClient({
       wishes: [{ query: 'drexciya', filters: null, auto: true }],
@@ -152,10 +158,47 @@ describe('useAutoDownloads', () => {
       { wrapper: StrictMode });
 
     await waitFor(() => expect(analysis.analyseTransfer).toHaveBeenCalledWith('a-peer:' + path));
-    // The claim it persists last is the awaiting-review one, carrying the id.
+    // Held, with its id, but not offered for review yet.
     const writes = sent.filter((s) => s.cmd === 'wishlist.claims');
     const last = writes[writes.length - 1].params as { items: { status: string; transferId: string }[] };
-    expect(last.items[0]).toMatchObject({ status: 'awaiting-review', transferId: 'a-peer:' + path });
+    expect(last.items[0]).toMatchObject({ status: 'analysing', transferId: 'a-peer:' + path });
+  });
+
+  it.each([
+    ['below the limit', { state: 'done' as const, result: { cutoffHz: 16_200 } }, 'rejected'],
+    ['above it', { state: 'done' as const, result: { cutoffHz: 20_000 } }, 'awaiting-review'],
+    ['with no shelf', { state: 'done' as const, result: { cutoffHz: null } }, 'awaiting-review'],
+    ['unreadable', { state: 'failed' as const }, 'awaiting-review'],
+  ])('a spectrum %s: %#', async (_name, entry, status) => {
+    const { client } = fakeClient({
+      wishes: [{ query: 'q', filters: null, auto: true }],
+      claims: [{ query: 'q', user: 'u', transferId: 't1', path: 'p', size: 5, bitrate: 320, status: 'analysing' }],
+    });
+    const transfers = transfersOf();
+    const analysis = analysisStub(new Map([['t1', entry]]));
+    const { result } = renderHook(
+      () => useAutoDownloads(client, wishHitsOf({}), transfers, analysis, RULES), { wrapper: StrictMode },
+    );
+    await waitFor(() => expect(result.current.claims[0]?.status).toBe(status));
+    expect(transfers.clear).not.toHaveBeenCalled();           // the file stays visible
+  });
+
+  it('does not fetch another copy of a file you just kept', async () => {
+    /* The bug: Keep dropped the claim at once, while the wish was still on the
+     * list waiting for the engine to confirm, so the planner took the next copy. */
+    const { client } = fakeClient({
+      wishes: [{ query: 'drexciya', filters: null, auto: true }],
+      claims: [{ query: 'drexciya', user: 'a-peer', transferId: 't1', path: 'p', size: 5, bitrate: 0, status: 'awaiting-review' }],
+    });
+    const transfers = transfersOf();
+    const hits = wishHitsOf({ drexciya: twoCopies('drexciya') });
+    const { result } = renderHook(
+      () => useAutoDownloads(client, hits, transfers, analysisStub()), { wrapper: StrictMode },
+    );
+    await waitFor(() => expect(result.current.claims).toHaveLength(1));
+    act(() => result.current.approve('drexciya'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(transfers.enqueue).not.toHaveBeenCalled();
   });
 
   it('drops a claim whose download failed, so the wish is free to resume', async () => {
@@ -226,7 +269,7 @@ describe('useAutoDownloads', () => {
     expect(transfers.clear).toHaveBeenCalledWith(['t1']);
     // The wish is NOT removed — it stays to find another copy.
     expect(sent.some((s) => s.cmd === 'wishlist.remove')).toBe(false);
-    await waitFor(() => expect(result.current.claims[0]?.status).toBe('skipped'));
+    await waitFor(() => expect(result.current.claims[0]?.status).toBe('rejected'));
   });
 
   it('never re-picks the file you just rejected', async () => {

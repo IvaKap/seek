@@ -12,6 +12,7 @@
  */
 
 import type { WishFilters } from './types.ts';
+import type { AutoRules } from './autoWishlist.ts';
 
 function seconds(n: number): string {
   if (n < 60) return `${n}s`;
@@ -61,5 +62,15 @@ export function describeFilters(f: WishFilters): string {
      actually made would bury them. Its absence is the news. */
   if (!f.hidePrivate) parts.push('buddy-only included');
 
+  return parts.join(' · ');
+}
+
+/** What auto-download accepts across the whole list, in the same voice. */
+export function describeAutoRules(r: AutoRules): string {
+  const floor = Math.max(r.autoMinBitrate, r.minBitrate);
+  const parts = [
+    r.autoLosslessOnly ? 'lossless' : floor > 0 ? `${floor}+ kbps` : 'any bitrate',
+  ];
+  if (r.autoMinCutoffKhz > 0) parts.push(`${r.autoMinCutoffKhz}+ kHz`);
   return parts.join(' · ');
 }

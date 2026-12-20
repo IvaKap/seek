@@ -106,7 +106,7 @@ describe('the search', () => {
 
 describe('the rest of the window', () => {
   it('holds the review strip, keeps on top when asked, and goes back to the full window', () => {
-    const claim = (query: string): AutoClaim => ({ query, user: 'nightbus', transferId: '', path: '', status: 'awaiting-review' });
+    const claim = (query: string): AutoClaim => ({ query, user: 'nightbus', transferId: '', path: '', size: 0, bitrate: 0, status: 'awaiting-review' });
     const props = show([], { awaiting: [claim('burial untrue'), claim('shed traveller')] });
 
     expect(text('2 waiting for your review')).toContain('Review');

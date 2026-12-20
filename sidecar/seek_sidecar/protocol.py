@@ -585,6 +585,14 @@ class AppSettings(TypedDict):
     minBitrate: int
     # Refuse files the physics check flags.
     rejectTranscodes: bool
+    # Auto-download takes lossless files only.
+    autoLosslessOnly: bool
+    # kbps. Auto-download refuses lossy files below this, or with no stated
+    # bitrate. 0 disables.
+    autoMinBitrate: int
+    # Auto-download passes over a finished file whose spectrum stops below
+    # this. 0 disables.
+    autoMinCutoffKhz: int
     # Move completed downloads into Artist/Year - Album/ using the MusicBrainz
     # match. Off by default: moving a user's files without being asked is not
     # a default anyone should inherit.
@@ -652,6 +660,9 @@ class AppSettingsPatch(TypedDict):
     preferLossless: Optional[bool]
     minBitrate: Optional[int]
     rejectTranscodes: Optional[bool]
+    autoLosslessOnly: Optional[bool]
+    autoMinBitrate: Optional[int]
+    autoMinCutoffKhz: Optional[int]
     autoOrganise: Optional[bool]
     # The key itself, for writing. Empty clears it.
     acoustidApiKey: Optional[str]
@@ -1996,9 +2007,16 @@ class AutoClaim(TypedDict):
     transferId: str
     # The candidate's virtual path.
     path: str
-    # downloading | analysing | awaiting-review | skipped. The frontend's
-    # vocabulary; the sidecar does not interpret it. `skipped` marks a file
-    # rejected at review or failed, so it is never picked again for that wish.
+    # Bytes. Recognises the same file offered by someone else after a
+    # rejection. 0 when unknown.
+    size: int
+    # Advertised kbps. 0 when none was stated.
+    bitrate: int
+    # downloading | analysing | awaiting-review | skipped | rejected. The
+    # frontend's vocabulary; the sidecar does not interpret it. `skipped` is a
+    # copy that failed to arrive: that peer's copy is not asked for again.
+    # `rejected` is a file judged not good enough: the same file is not taken
+    # from anyone.
     status: str
 
 
@@ -3094,6 +3112,9 @@ STRUCT_FIELDS: Dict[str, Tuple[Tuple[str, str, bool, bool], ...]] = {
         ("preferLossless", "bool", False, False),
         ("minBitrate", "int", False, False),
         ("rejectTranscodes", "bool", False, False),
+        ("autoLosslessOnly", "bool", False, False),
+        ("autoMinBitrate", "int", False, False),
+        ("autoMinCutoffKhz", "int", False, False),
         ("autoOrganise", "bool", False, False),
         ("acoustidApiKey", "bool", False, False),
         ("youtubeApiKey", "bool", False, False),
@@ -3116,6 +3137,9 @@ STRUCT_FIELDS: Dict[str, Tuple[Tuple[str, str, bool, bool], ...]] = {
         ("preferLossless", "bool", False, True),
         ("minBitrate", "int", False, True),
         ("rejectTranscodes", "bool", False, True),
+        ("autoLosslessOnly", "bool", False, True),
+        ("autoMinBitrate", "int", False, True),
+        ("autoMinCutoffKhz", "int", False, True),
         ("autoOrganise", "bool", False, True),
         ("acoustidApiKey", "str", False, True),
         ("youtubeApiKey", "str", False, True),
@@ -3671,6 +3695,8 @@ STRUCT_FIELDS: Dict[str, Tuple[Tuple[str, str, bool, bool], ...]] = {
         ("user", "str", False, False),
         ("transferId", "str", False, False),
         ("path", "str", False, False),
+        ("size", "int", False, False),
+        ("bitrate", "int", False, False),
         ("status", "str", False, False),
     ),
     "AutoClaimList": (

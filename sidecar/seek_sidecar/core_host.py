@@ -37,7 +37,7 @@ from pynicotine import utils
 
 log = logging.getLogger("seek.core")
 
-SIDECAR_VERSION = "0.4.0"
+SIDECAR_VERSION = "0.4.1"
 
 # Upstream speed limits are in KiB/s; our wire is bytes/sec everywhere.
 KIB = 1024
@@ -1532,6 +1532,11 @@ class CoreHost:
         "preferLossless": False,
         "minBitrate": 0,
         "rejectTranscodes": False,
+        # Auto-download only. Nobody is there to look before it takes a file,
+        # so it starts stricter than a Get you pressed yourself.
+        "autoLosslessOnly": False,
+        "autoMinBitrate": 192,
+        "autoMinCutoffKhz": 17,
         "autoOrganise": False,
         "externalLookups": True,
         "artworkCacheMb": 500,
@@ -1605,7 +1610,8 @@ class CoreHost:
         stored = dict(self._load_state().get("app_settings") or {})
         for key in ("externalLookups", "embedArtwork", "writeCoverFile",
                     "preferLossless", "rejectTranscodes", "autoOrganise",
-                    "autoDigSessions", "uploadGreetingEnabled", "checkUpdates"):
+                    "autoDigSessions", "uploadGreetingEnabled", "checkUpdates",
+                    "autoLosslessOnly"):
             if params.get(key) is not None:
                 stored[key] = bool(params[key])
         if params.get("uploadGreeting") is not None:
@@ -1627,7 +1633,8 @@ class CoreHost:
         # Clamped, not trusted. These come off number inputs, and a negative
         # threshold would mean "every download has already been quiet too long"
         # — i.e. the whole list into Failed on the next tick.
-        for key in ("stalledFailMinutes", "clearCompletedDays"):
+        for key in ("stalledFailMinutes", "clearCompletedDays",
+                    "autoMinBitrate", "autoMinCutoffKhz"):
             if params.get(key) is not None:
                 stored[key] = max(0, int(params[key]))
         if params.get("artworkCacheMb") is not None:
@@ -3658,13 +3665,16 @@ class CoreHost:
 
     def _auto_claims(self):
         stored = self._load_state().get("auto_claims")
-        return list(stored) if isinstance(stored, list) else []
+        if not isinstance(stored, list):
+            return []
+        # Ledgers written before these two existed still load.
+        return [{"size": 0, "bitrate": 0, **c} for c in stored if isinstance(c, dict)]
 
     def _cmd_wishlist_claimsList(self, _params):
         return {"items": self._auto_claims()}
 
     def _cmd_wishlist_claims(self, params):
-        # Kept to the four known fields so a client bug cannot bloat the state
+        # Kept to the known fields so a client bug cannot bloat the state
         # file, but never interpreted here.
         clean = []
         for it in params.get("items") or []:
@@ -3675,6 +3685,8 @@ class CoreHost:
                 "user": str(it.get("user") or ""),
                 "transferId": str(it.get("transferId") or ""),
                 "path": str(it.get("path") or ""),
+                "size": int(it.get("size") or 0),
+                "bitrate": int(it.get("bitrate") or 0),
                 "status": str(it.get("status") or ""),
             })
         self._store(auto_claims=clean)

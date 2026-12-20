@@ -414,6 +414,7 @@ def _settings_patch(**overrides):
         "artworkCacheMb": None, "embedArtwork": None, "writeCoverFile": None,
         "preferLossless": None, "minBitrate": None, "rejectTranscodes": None,
         "autoOrganise": None, "autoDigSessions": None, "checkUpdates": None,
+        "autoLosslessOnly": None, "autoMinBitrate": None, "autoMinCutoffKhz": None,
         "stalledFailMinutes": None, "clearCompletedDays": None,
         "uploadGreetingEnabled": None, "uploadGreeting": None,
         "acoustidApiKey": None, "youtubeApiKey": None,

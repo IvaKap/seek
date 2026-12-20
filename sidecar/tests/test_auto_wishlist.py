@@ -112,7 +112,8 @@ def test_auto_survives_a_restart(host, tmp_path):
 
 def _claim(status="downloading"):
     return {"query": "burial untrue", "user": "aphex", "transferId": "t1",
-            "path": "@user\\music\\01.flac", "status": status}
+            "path": "@user\\music\\01.flac", "size": 999, "bitrate": 0,
+            "status": status}
 
 
 def test_claims_round_trip(host):
@@ -121,7 +122,7 @@ def test_claims_round_trip(host):
 
 
 def test_claims_stored_verbatim_but_trimmed_to_known_fields(host):
-    dirty = {**_claim(), "evil": "x" * 10_000, "size": 999}
+    dirty = {**_claim(), "evil": "x" * 10_000}
     stored = host._cmd_wishlist_claims({"items": [dirty]})["items"]
     assert stored == [_claim()]           # extra fields dropped
     assert "evil" not in stored[0]
@@ -137,6 +138,12 @@ def test_claims_survive_a_restart(host, tmp_path):
     host._cmd_wishlist_claims({"items": [_claim("awaiting-review")]})
     fresh = Host(tmp_path)
     assert fresh._cmd_wishlist_claimsList({})["items"] == [_claim("awaiting-review")]
+
+
+def test_an_old_ledger_without_sizes_still_loads(host):
+    old = {k: v for k, v in _claim().items() if k not in ("size", "bitrate")}
+    host._store(auto_claims=[old])
+    assert host._cmd_wishlist_claimsList({})["items"] == [{**_claim(), "size": 0}]
 
 
 # -- removing a wish takes its auto flag and claim with it ----------------

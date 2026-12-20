@@ -15,8 +15,8 @@
 import { describe, expect, it } from 'vitest';
 import { adaptSearchResult } from '../data/adapt.ts';
 import type { WireFileRef, WireSearchResultData } from '../data/adapt.ts';
-import { pickAutoCandidate, planAutoDownloads, skipKey } from './autoWishlist.ts';
-import type { AutoWish } from './autoWishlist.ts';
+import { failsCutoff, pickAutoCandidate, planAutoDownloads, skipKey } from './autoWishlist.ts';
+import type { AutoRules, AutoWish } from './autoWishlist.ts';
 import type { SourceFile, WishFilters } from './types.ts';
 
 const NONE: WishFilters = {
@@ -24,6 +24,11 @@ const NONE: WishFilters = {
   durationMax: null, sizeMin: null, sizeMax: null, excludeTranscodes: false,
   freeSlotsOnly: false, minSpeed: null, maxQueue: null, include: '', exclude: '',
   hidePrivate: true,
+};
+
+const RULES: AutoRules = {
+  preferLossless: false, minBitrate: 0, rejectTranscodes: false,
+  autoLosslessOnly: false, autoMinBitrate: 0, autoMinCutoffKhz: 0,
 };
 
 const flac = (over: Partial<WireFileRef> = {}): WireFileRef => ({
@@ -125,7 +130,7 @@ describe('planAutoDownloads', () => {
 
   it('applies the Settings download rules, not only the wish\'s own filters', () => {
     const files = sources([mp3(192)]);
-    const rules = { preferLossless: false, minBitrate: 256, rejectTranscodes: false };
+    const rules = { ...RULES, minBitrate: 256 };
     expect(planAutoDownloads([wish('a', true)], { a: files }, new Set(), 3, new Set(), rules)).toEqual([]);
     expect(planAutoDownloads([wish('a', true)], { a: files }, new Set(), 3, new Set())).toHaveLength(1);
   });
@@ -138,6 +143,44 @@ describe('planAutoDownloads', () => {
     // The same file is still fair game for a different wish.
     const plan = planAutoDownloads([wish('b', true)], { b: files }, new Set(), 3, skipped);
     expect(plan).toHaveLength(1);
+  });
+
+  const plan = (files: SourceFile[], rules: Partial<AutoRules>, rejected: Parameters<typeof planAutoDownloads>[6] = []) =>
+    planAutoDownloads([wish('a', true)], { a: files }, new Set(), 3, new Set(), { ...RULES, ...rules }, rejected);
+
+  it('never takes a turned-down file from somebody else', () => {
+    const bad = mp3(128);
+    const [s] = sources([bad]);
+    const rejected = [{ query: 'a', path: 'else\\where\\renamed.mp3', size: s.size, bitrate: 128 }];
+    expect(plan([s], {}, rejected)).toEqual([]);
+    // Same name with different tags, so a different size: still the same rip.
+    const named = [{ query: 'a', path: `x/${s.path.split('\\').pop()!.toUpperCase()}`, size: 1, bitrate: 128 }];
+    expect(plan([s], {}, named)).toEqual([]);
+    // A better rip under the same name, or another wish's rejection, is fine.
+    expect(plan([s], {}, [{ ...named[0], bitrate: 96 }])).toHaveLength(1);
+    expect(plan([s], {}, [{ ...rejected[0], query: 'b' }])).toHaveLength(1);
+  });
+
+  it('holds lossy files to the auto floor, unstated bitrate included, never FLAC', () => {
+    expect(plan(sources([mp3(160)]), { autoMinBitrate: 192 })).toEqual([]);
+    expect(plan(sources([mp3(320, { bitrate: null })]), { autoMinBitrate: 192 })).toEqual([]);
+    expect(plan(sources([mp3(320)]), { autoMinBitrate: 192 })).toHaveLength(1);
+    expect(plan(sources([flac()]), { autoMinBitrate: 320, autoLosslessOnly: true })).toHaveLength(1);
+    expect(plan(sources([mp3(320)]), { autoLosslessOnly: true })).toEqual([]);
+  });
+
+  it('honours Prefer lossless over a better-scoring MP3', () => {
+    const slow = sources([flac()]).map((s) => ({ ...s, score: 0.1 }));
+    const files = [...sources([mp3(320)]), ...slow];
+    expect(plan(files, {})[0].source.path).toMatch(/mp3$/);
+    expect(plan(files, { preferLossless: true })[0].source.path).toMatch(/flac$/);
+  });
+
+  it('fails a cutoff only on a measured shelf below the limit', () => {
+    expect(failsCutoff(16_200, 17)).toBe(true);
+    expect(failsCutoff(19_500, 17)).toBe(false);
+    expect(failsCutoff(null, 17)).toBe(false);
+    expect(failsCutoff(11_000, 0)).toBe(false);
   });
 
   it('skips a wish that found nothing qualifying', () => {

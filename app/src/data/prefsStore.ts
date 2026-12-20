@@ -35,6 +35,11 @@ export interface AppSettings {
   preferLossless: boolean;
   minBitrate: number;
   rejectTranscodes: boolean;
+  /** Auto-download only: the three rules under Settings → Downloads. */
+  autoLosslessOnly: boolean;
+  autoMinBitrate: number;
+  /** 0 = do not judge the spectrum. */
+  autoMinCutoffKhz: number;
   autoOrganise: boolean;
   /** Group a burst of want list additions into a digging session. */
   autoDigSessions: boolean;
@@ -77,6 +82,9 @@ const DEFAULTS: AppSettings = {
   preferLossless: false,
   minBitrate: 0,
   rejectTranscodes: false,
+  autoLosslessOnly: false,
+  autoMinBitrate: 192,
+  autoMinCutoffKhz: 17,
   autoOrganise: false,
   autoDigSessions: true,
   checkUpdates: true,
@@ -106,6 +114,9 @@ interface AppSettingsPatch {
   preferLossless?: boolean;
   minBitrate?: number;
   rejectTranscodes?: boolean;
+  autoLosslessOnly?: boolean;
+  autoMinBitrate?: number;
+  autoMinCutoffKhz?: number;
   autoOrganise?: boolean;
   autoDigSessions?: boolean;
   checkUpdates?: boolean;
@@ -211,6 +222,9 @@ export function usePrefs(client: SidecarClient | null): PrefsSession {
       preferLossless: null,
       minBitrate: null,
       rejectTranscodes: null,
+      autoLosslessOnly: null,
+      autoMinBitrate: null,
+      autoMinCutoffKhz: null,
       autoOrganise: null,
       autoDigSessions: null,
       checkUpdates: null,

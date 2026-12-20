@@ -23,7 +23,7 @@
 import { matches, terms } from './group.ts';
 import { EMPTY_FILTERS } from './types.ts';
 import type { Filters, SourceFile, WishFilters } from './types.ts';
-import { judge } from './preferences.ts';
+import { judge, pickSource } from './preferences.ts';
 import type { DownloadPrefs } from './preferences.ts';
 
 /**
@@ -54,22 +54,67 @@ export function toFilters(w: WishFilters | null): Filters {
 
 /**
  * The best qualifying file for a wish, or null if nothing it found passes.
- * "Best" is `SourceFile.score` — the same combined ranking the search sorts by,
- * so the automatic pick is the one a person scanning the list would reach for.
+ * "Best" is `SourceFile.score` — the same combined ranking the search sorts by —
+ * unless "Prefer lossless" is on, when it is the best lossless one, exactly as
+ * for a manual Get.
  */
 export function pickAutoCandidate(
   sources: SourceFile[],
   filters: WishFilters | null,
+  rules?: DownloadPrefs,
 ): SourceFile | null {
   const f = toFilters(filters);
   const include = terms(f.include);
   const exclude = terms(f.exclude);
-  let best: SourceFile | null = null;
-  for (const s of sources) {
-    if (!matches(s, f, include, exclude)) continue;
-    if (!best || s.score > best.score) best = s;
-  }
-  return best;
+  const pool = sources.filter((s) => matches(s, f, include, exclude));
+  return pool.length > 0
+    ? pickSource(pool, rules ?? { preferLossless: false, minBitrate: 0, rejectTranscodes: false })
+    : null;
+}
+
+/** Settings → Downloads: the general rules plus the auto-download ones. */
+export interface AutoRules extends DownloadPrefs {
+  autoLosslessOnly: boolean;
+  autoMinBitrate: number;
+  autoMinCutoffKhz: number;
+}
+
+/**
+ * Good enough to fetch with nobody looking? Stricter than `judge` in one way: a
+ * lossy file that states no bitrate fails a floor, since it cannot show it
+ * clears it. Lossless always clears it (RECON.md §4).
+ */
+function passesAuto(s: SourceFile, rules: AutoRules): boolean {
+  if (!judge(s, rules).allowed) return false;
+  if (s.quality.lossless) return true;
+  return !rules.autoLosslessOnly && (s.bitrate ?? 0) >= rules.autoMinBitrate;
+}
+
+/**
+ * Does the finished file's spectrum stop below the limit? Only a measured shelf
+ * counts: no shelf means no evidence, and quiet music must not fail for it.
+ * This can pass a file over, never approve one.
+ */
+export function failsCutoff(cutoffHz: number | null, minKhz: number): boolean {
+  return minKhz > 0 && cutoffHz !== null && cutoffHz < minKhz * 1000;
+}
+
+/** A file turned down for a wish, by you or by the cutoff rule. */
+export interface RejectedFile { query: string; path: string; size: number; bitrate: number }
+
+function baseName(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1).toLowerCase();
+}
+
+/**
+ * Is this the file that was turned down, offered by someone else? One bad rip
+ * circulates under many users, and remembering only user + path fetched it from
+ * each of them in turn. Same size is the same file; same name is taken to be
+ * the same rip unless it claims a higher bitrate.
+ */
+export function sameFile(s: SourceFile, r: RejectedFile): boolean {
+  if (r.size > 0 && s.size === r.size) return true;
+  return baseName(s.path) === baseName(r.path) && (s.bitrate ?? 0) <= r.bitrate;
 }
 
 /**
@@ -118,16 +163,20 @@ export function planAutoDownloads(
   skipped: ReadonlySet<string> = new Set(),
   /** Settings → Downloads. Auto-download used to apply only the wish's own
    *  filters, so with "Reject suspected transcodes" on it still grabbed one. */
-  rules?: DownloadPrefs,
+  rules?: AutoRules,
+  /** Files turned down: skipped whoever offers them. */
+  rejected: RejectedFile[] = [],
 ): AutoPlanItem[] {
   if (slotsFree <= 0) return [];
   const plan: AutoPlanItem[] = [];
   for (const w of wishes) {
     if (!w.auto || claimedQueries.has(w.query)) continue;
+    const turnedDown = rejected.filter((r) => r.query === w.query);
     const candidates = (sourcesByQuery[w.query] ?? [])
       .filter((s) => !skipped.has(skipKey(w.query, s.user, s.path)))
-      .filter((s) => !rules || judge(s, rules).allowed);
-    const source = pickAutoCandidate(candidates, w.filters);
+      .filter((s) => !turnedDown.some((r) => sameFile(s, r)))
+      .filter((s) => !rules || passesAuto(s, rules));
+    const source = pickAutoCandidate(candidates, w.filters, rules);
     if (!source) continue;
     plan.push({ query: w.query, source });
     if (plan.length >= slotsFree) break;

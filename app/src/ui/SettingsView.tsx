@@ -484,6 +484,55 @@ export function SettingsView({
               </Group>
 
               <Group
+                title="Auto-download"
+                footnote="For everything on the Want List with auto-download on, on top of the rules above. To narrow one entry further, use its ⋯ menu. A file you turn down is not fetched again, whoever offers it."
+              >
+                <Row
+                  label="Lossless only"
+                  hint="Never take an MP3 or other lossy file on its own. Rarer tracks may take much longer to turn up."
+                  control={(
+                    <Toggle
+                      checked={settings.autoLosslessOnly}
+                      onChange={(v) => prefs.patch({ autoLosslessOnly: v })}
+                      label="Auto-download lossless only"
+                    />
+                  )}
+                />
+                <Row
+                  label="Minimum bitrate"
+                  hint="Skip lossy files below this, and any that do not state a bitrate. Lossless always passes. 0 disables it."
+                  control={(
+                    <NumberSetting
+                      value={settings.autoMinBitrate}
+                      min={0}
+                      max={320}
+                      step={32}
+                      suffix="kbps"
+                      ariaLabel="Minimum bitrate for auto-download in kbps"
+                      available
+                      onCommit={(v) => prefs.patch({ autoMinBitrate: v })}
+                    />
+                  )}
+                />
+                <Row
+                  label="Spectrum must reach"
+                  hint="After downloading, pass over a file that cuts off below this and look for another. A 128 kbps MP3 stops near 16 kHz, whatever it claims; a real 320 reaches about 20. The file stays in Completed. 0 leaves every file to you."
+                  control={(
+                    <NumberSetting
+                      value={settings.autoMinCutoffKhz}
+                      min={0}
+                      max={22}
+                      step={1}
+                      suffix="kHz"
+                      ariaLabel="Lowest acceptable spectrum cutoff for auto-download in kHz"
+                      available
+                      onCommit={(v) => prefs.patch({ autoMinCutoffKhz: v })}
+                    />
+                  )}
+                />
+              </Group>
+
+              <Group
                 title="Keeping the list readable"
                 footnote="Neither of these touches a file, and neither cancels anything. The first only changes which list a download appears in; the second forgets records Seek is holding."
               >
@@ -806,180 +855,185 @@ export function SettingsView({
           )}
 
           {tab === 'lookups' && (
-            <Group
-              title="External lookups"
-              footnote="Soulseek transmits no artwork. Turning this off keeps Seek from contacting these services. The check for new Seek versions is separate, under About."
-            >
-              <Row
-                label="Look up artwork and release data"
-                hint="MusicBrainz, Cover Art Archive, and Deezer. Rate-limited and cached."
-                control={(
-                  <Toggle
-                    checked={settings.externalLookups}
-                    onChange={(v) => prefs.patch({ externalLookups: v })}
-                    label="Enable external lookups"
-                  />
-                )}
-              />
-              <SecretRow
-                label="Discogs token"
-                hint="Optional, but Discogs is the one that actually knows underground electronic releases."
-                placeholderSet="Token saved"
-                placeholderUnset="Personal access token"
-                stored={settings.discogsToken}
-                ariaLabel="Discogs personal access token"
-                available={prefs.available}
-                onSave={(v) => prefs.patch({ discogsToken: v })}
-                help={(
-                  <HowTo
-                    title="a Discogs token"
-                    steps={[
-                      'Sign in at discogs.com, then open Settings → Developers.',
-                      'Press "Generate new token" under Personal access token.',
-                      'Copy the token it shows and paste it here.',
-                    ]}
-                    note="A personal token is tied to your own account and needs no app registration. Discogs allows 60 requests a minute with one; Seek stays well under that."
-                  />
-                )}
-              />
-              <SecretRow
-                label="AcoustID application key"
-                hint="Needed to identify a track by its sound. Free from acoustid.org. Drop an audio file on the search field once it is set."
-                placeholderSet="Key saved"
-                placeholderUnset="Application key"
-                stored={settings.acoustidApiKey}
-                ariaLabel="AcoustID application key"
-                available={prefs.available}
-                onSave={(v) => prefs.patch({ acoustidApiKey: v })}
-                help={(
-                  <HowTo
-                    title="an AcoustID key"
-                    steps={[
-                      'Register an account at acoustid.org.',
-                      'Go to acoustid.org/new-application and register an application — any name will do.',
-                      'Copy the API key shown for that application and paste it here.',
-                    ]}
-                    note="This is the APPLICATION key, not the API key on your profile page. The profile one is for submitting fingerprints and AcoustID rejects it for lookups — which cost an hour to work out here, because the rejection arrives as an empty result rather than an error."
-                  />
-                )}
-              />
-              <SecretRow
-                label="YouTube Data API key"
-                hint="Needed to read a public playlist's contents."
-                placeholderSet="Key saved"
-                placeholderUnset="API key"
-                stored={settings.youtubeApiKey}
-                ariaLabel="YouTube Data API key"
-                available={prefs.available}
-                onSave={(v) => prefs.patch({ youtubeApiKey: v })}
-                help={(
-                  <HowTo
-                    title="a YouTube Data API key"
-                    steps={[
-                      'Open console.cloud.google.com and create a project, or pick an existing one.',
-                      'In APIs & Services → Library, search for "YouTube Data API v3" and enable it.',
-                      'In APIs & Services → Credentials, press Create credentials → API key.',
-                      'Copy the key and paste it here.',
-                    ]}
-                    note="An API key reads only PUBLIC playlists. To pull in your own private playlists and liked videos, add a Google OAuth client below and sign in — that is optional and separate from this key."
-                  />
-                )}
-              />
-              <SecretRow
-                label="Google OAuth client id"
-                hint="Optional. With the secret below, unlocks private playlists and liked videos."
-                placeholderSet="Client id saved"
-                placeholderUnset="Client id"
-                stored={settings.youtubeOauthClientId}
-                ariaLabel="Google OAuth client id"
-                available={prefs.available}
-                onSave={(v) => prefs.patch({ youtubeOauthClientId: v })}
-                help={(
-                  <HowTo
-                    title="a Google OAuth client"
-                    steps={[
-                      'In the same Google Cloud project, open APIs & Services → Credentials.',
-                      'Press Create credentials → OAuth client ID, and choose "Desktop app".',
-                      'Copy the client ID here, and the client secret into the field below.',
-                      'On the OAuth consent screen, add yourself as a Test user so Google lets you through.',
-                    ]}
-                    note="A Desktop client. Google issues a client secret for it and its own docs treat that as non-confidential for an installed app — Seek still keeps it on the sidecar and never echoes it. Sign-in uses a loopback redirect with PKCE; no secret rides on the URL."
-                  />
-                )}
-              />
-              <SecretRow
-                label="Google OAuth client secret"
-                hint="The secret paired with the client id above."
-                placeholderSet="Secret saved"
-                placeholderUnset="Client secret"
-                stored={settings.youtubeOauthClientSecret}
-                ariaLabel="Google OAuth client secret"
-                available={prefs.available}
-                onSave={(v) => prefs.patch({ youtubeOauthClientSecret: v })}
-              />
-              <Row
-                label="Google sign-in"
-                hint="Opens your browser to consent. Only what you allow — read-only YouTube."
-                control={(
-                  <span className="settings__inline">
-                    {youtube.auth.signedIn ? (
-                      <>
-                        <span className="settings__ok">
-                          Signed in{youtube.auth.account ? ` as ${youtube.auth.account}` : ''}
-                        </span>
+            <>
+              <Group
+                title="External lookups"
+                footnote="Soulseek transmits no artwork. Turning this off keeps Seek from contacting these services. The check for new Seek versions is separate, under About."
+              >
+                <Row
+                  label="Look up artwork and release data"
+                  hint="MusicBrainz, Cover Art Archive, and Deezer. Rate-limited and cached."
+                  control={(
+                    <Toggle
+                      checked={settings.externalLookups}
+                      onChange={(v) => prefs.patch({ externalLookups: v })}
+                      label="Enable external lookups"
+                    />
+                  )}
+                />
+                <SecretRow
+                  label="Discogs token"
+                  hint="Optional, but Discogs is the one that actually knows underground electronic releases."
+                  placeholderSet="Token saved"
+                  placeholderUnset="Personal access token"
+                  stored={settings.discogsToken}
+                  ariaLabel="Discogs personal access token"
+                  available={prefs.available}
+                  onSave={(v) => prefs.patch({ discogsToken: v })}
+                  help={(
+                    <HowTo
+                      title="a Discogs token"
+                      steps={[
+                        'Sign in at discogs.com, then open Settings → Developers.',
+                        'Press "Generate new token" under Personal access token.',
+                        'Copy the token it shows and paste it here.',
+                      ]}
+                      note="A personal token is tied to your own account and needs no app registration. Discogs allows 60 requests a minute with one; Seek stays well under that."
+                    />
+                  )}
+                />
+                <SecretRow
+                  label="AcoustID application key"
+                  hint="Needed to identify a track by its sound. Free from acoustid.org. Drop an audio file on the search field once it is set."
+                  placeholderSet="Key saved"
+                  placeholderUnset="Application key"
+                  stored={settings.acoustidApiKey}
+                  ariaLabel="AcoustID application key"
+                  available={prefs.available}
+                  onSave={(v) => prefs.patch({ acoustidApiKey: v })}
+                  help={(
+                    <HowTo
+                      title="an AcoustID key"
+                      steps={[
+                        'Register an account at acoustid.org.',
+                        'Go to acoustid.org/new-application and register an application — any name will do.',
+                        'Copy the API key shown for that application and paste it here.',
+                      ]}
+                      note="This is the APPLICATION key, not the API key on your profile page. The profile one is for submitting fingerprints and AcoustID rejects it for lookups — which cost an hour to work out here, because the rejection arrives as an empty result rather than an error."
+                    />
+                  )}
+                />
+                <Row
+                  label="Artwork cache limit"
+                  hint="Least-recently-used eviction once the cap is reached."
+                  control={(
+                    <NumberSetting
+                      value={settings.artworkCacheMb}
+                      min={50}
+                      max={100_000}
+                      step={50}
+                      suffix="MB"
+                      ariaLabel="Artwork cache limit in megabytes"
+                      available
+                      onCommit={(v) => prefs.patch({ artworkCacheMb: v })}
+                    />
+                  )}
+                />
+              </Group>
+
+              <Group title="YouTube">
+                <SecretRow
+                  label="YouTube Data API key"
+                  hint="Needed to read a public playlist's contents."
+                  placeholderSet="Key saved"
+                  placeholderUnset="API key"
+                  stored={settings.youtubeApiKey}
+                  ariaLabel="YouTube Data API key"
+                  available={prefs.available}
+                  onSave={(v) => prefs.patch({ youtubeApiKey: v })}
+                  help={(
+                    <HowTo
+                      title="a YouTube Data API key"
+                      steps={[
+                        'Open console.cloud.google.com and create a project, or pick an existing one.',
+                        'In APIs & Services → Library, search for "YouTube Data API v3" and enable it.',
+                        'In APIs & Services → Credentials, press Create credentials → API key.',
+                        'Copy the key and paste it here.',
+                      ]}
+                      note="An API key reads only PUBLIC playlists. To pull in your own private playlists and liked videos, add a Google OAuth client below and sign in — that is optional and separate from this key."
+                    />
+                  )}
+                />
+                <SecretRow
+                  label="Google OAuth client id"
+                  hint="Optional. With the secret below, unlocks private playlists and liked videos."
+                  placeholderSet="Client id saved"
+                  placeholderUnset="Client id"
+                  stored={settings.youtubeOauthClientId}
+                  ariaLabel="Google OAuth client id"
+                  available={prefs.available}
+                  onSave={(v) => prefs.patch({ youtubeOauthClientId: v })}
+                  help={(
+                    <HowTo
+                      title="a Google OAuth client"
+                      steps={[
+                        'In the same Google Cloud project, open APIs & Services → Credentials.',
+                        'Press Create credentials → OAuth client ID, and choose "Desktop app".',
+                        'Copy the client ID here, and the client secret into the field below.',
+                        'On the OAuth consent screen, add yourself as a Test user so Google lets you through.',
+                      ]}
+                      note="A Desktop client. Google issues a client secret for it and its own docs treat that as non-confidential for an installed app — Seek still keeps it on the sidecar and never echoes it. Sign-in uses a loopback redirect with PKCE; no secret rides on the URL."
+                    />
+                  )}
+                />
+                <SecretRow
+                  label="Google OAuth client secret"
+                  hint="The secret paired with the client id above."
+                  placeholderSet="Secret saved"
+                  placeholderUnset="Client secret"
+                  stored={settings.youtubeOauthClientSecret}
+                  ariaLabel="Google OAuth client secret"
+                  available={prefs.available}
+                  onSave={(v) => prefs.patch({ youtubeOauthClientSecret: v })}
+                />
+                <Row
+                  label="Google sign-in"
+                  hint="Opens your browser to consent. Only what you allow — read-only YouTube."
+                  control={(
+                    <span className="settings__inline">
+                      {youtube.auth.signedIn ? (
+                        <>
+                          <span className="settings__ok">
+                            Signed in{youtube.auth.account ? ` as ${youtube.auth.account}` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn pressable"
+                            disabled={!prefs.available}
+                            onClick={() => youtube.signOut()}
+                          >
+                            Sign out
+                          </button>
+                        </>
+                      ) : (
                         <button
                           type="button"
                           className="btn pressable"
-                          disabled={!prefs.available}
-                          onClick={() => youtube.signOut()}
+                          /* Enabled from the STORED-credential booleans, which
+                             update the moment the id and secret are saved —
+                             `youtube.auth.configured` is only refreshed at mount
+                             and on an auth event, so it lagged a just-pasted
+                             credential and left this button dead. */
+                          disabled={!prefs.available
+                            || !(settings.youtubeOauthClientId && settings.youtubeOauthClientSecret)}
+                          title={settings.youtubeOauthClientId && settings.youtubeOauthClientSecret
+                            ? 'Open the browser and sign in to Google'
+                            : 'Add a client id and secret first'}
+                          onClick={() => youtube.signIn()}
                         >
-                          Sign out
+                          Sign in with Google
                         </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn pressable"
-                        /* Enabled from the STORED-credential booleans, which
-                           update the moment the id and secret are saved —
-                           `youtube.auth.configured` is only refreshed at mount
-                           and on an auth event, so it lagged a just-pasted
-                           credential and left this button dead. */
-                        disabled={!prefs.available
-                          || !(settings.youtubeOauthClientId && settings.youtubeOauthClientSecret)}
-                        title={settings.youtubeOauthClientId && settings.youtubeOauthClientSecret
-                          ? 'Open the browser and sign in to Google'
-                          : 'Add a client id and secret first'}
-                        onClick={() => youtube.signIn()}
-                      >
-                        Sign in with Google
-                      </button>
-                    )}
-                  </span>
+                      )}
+                    </span>
+                  )}
+                />
+                {youtube.auth.error && (
+                  <p className="signin__error" role="alert">
+                    Google sign-in: {youtube.auth.error}
+                  </p>
                 )}
-              />
-              {youtube.auth.error && (
-                <p className="signin__error" role="alert">
-                  Google sign-in: {youtube.auth.error}
-                </p>
-              )}
-              <Row
-                label="Artwork cache limit"
-                hint="Least-recently-used eviction once the cap is reached."
-                control={(
-                  <NumberSetting
-                    value={settings.artworkCacheMb}
-                    min={50}
-                    max={100_000}
-                    step={50}
-                    suffix="MB"
-                    ariaLabel="Artwork cache limit in megabytes"
-                    available
-                    onCommit={(v) => prefs.patch({ artworkCacheMb: v })}
-                  />
-                )}
-              />
-            </Group>
+              </Group>
+            </>
           )}
 
           {tab === 'about' && <About client={client} prefs={prefs} />}

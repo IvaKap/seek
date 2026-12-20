@@ -285,7 +285,9 @@ export default function App() {
      Wishlist screen, so it runs whenever Seek is open. Its claims feed the
      review UI in a later step; here it is mounted for its effect. */
   const autoDownloads = useAutoDownloads(
-    session.client, wishHits, transfers, analysis, prefs.settings, isSignedIn(session.serverState),
+    session.client, wishHits, transfers, analysis, prefs.settings,
+    // Not before the stored rules arrive: the defaults may be looser than yours.
+    isSignedIn(session.serverState) && prefs.loaded,
   );
   const awaiting = autoDownloads.claims.filter((c) => c.status === 'awaiting-review');
   const downloading = useMemo(() => inProgress(transfers.groups), [transfers.groups]);
@@ -342,9 +344,10 @@ export default function App() {
     });
   }, []);
   /* Settings opens on Account, except when something sends you to a folder. */
-  const [settingsTab, setSettingsTab] = useState<'folders' | undefined>();
+  const [settingsTab, setSettingsTab] = useState<'folders' | 'downloads' | undefined>();
   useEffect(() => { if (section !== 'settings') setSettingsTab(undefined); }, [section]);
   const openFolders = useCallback(() => { setSettingsTab('folders'); go('settings'); }, [go]);
+  const openAutoRules = useCallback(() => { setSettingsTab('downloads'); go('settings'); }, [go]);
 
   /* A wish's own results, ranked — or a live search when it has none yet. */
   const openWishHits = useCallback((query: string) => {
@@ -358,8 +361,9 @@ export default function App() {
   /* Approving an auto-download answers the entry: mark it downloaded so the
      sync stops looking, instead of re-registering the wish approve removed. */
   const approveAuto = useCallback((query: string) => {
-    const hit = want.entries.find((e) => wishLink.wishFor(e)?.query === query);
-    if (hit) want.update(hit.id, { status: 'downloaded' });
+    // Every entry it answers: one left pending would register the wish again.
+    want.entries.filter((e) => wishLink.wishFor(e)?.query === query)
+      .forEach((e) => want.update(e.id, { status: 'downloaded' }));
     autoDownloads.approve(query);
   }, [want, wishLink, autoDownloads]);
 
@@ -1111,6 +1115,8 @@ export default function App() {
             onFetchWantlist={discover.fetchWantlist}
             onClearWantlist={discover.clearWantlist}
             onOpenSettings={() => go('settings')}
+            autoRules={prefs.settings}
+            onOpenAutoRules={openAutoRules}
           />
         ) : section === 'catalog' && catalog.catalog ? (
           <LabelBrowserView

@@ -9,6 +9,20 @@ the hard parts already existed. What was added is a small reactive controller
 `auto` flag and a claim ledger (schema + `core_host.py`), the Wishlist toggle,
 and the "Awaiting review" section in Completed — not a new subsystem.
 
+**Changed since (December 2026), after real use — these override the design below:**
+
+- **A measured cutoff can pass a file over.** Settings → Downloads → Auto-download
+  has "Spectrum must reach" (default 17 kHz, 0 = off). It compares one number, the
+  shelf frequency, never the hedged verdict. No shelf or an unreadable file still
+  goes to a person, and nothing is ever auto-approved.
+- **Auto-download has its own floor** (192 kbps, or lossless only), and an unstated
+  bitrate fails it. "Prefer lossless" now applies here too.
+- **A rejected FILE is remembered, not just that peer's copy** (`sameFile`): one bad
+  rip was fetched from each of its uploaders in turn. A failed download (`skipped`)
+  still only rules out that peer.
+- **Keep holds the wish until the engine confirms it is gone** (`ended`), or the
+  planner fetches another copy in between.
+
 ---
 
 ## TL;DR — three things to get right before any code

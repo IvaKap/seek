@@ -116,7 +116,7 @@ describe('the board', () => {
   it('keeps or rejects a wishlist download, and sends only when asked', () => {
     const wish = done('Call Super - Suzi Ecto');
     const mine = done('Actress - RIP');
-    const claim: AutoClaim = { query: 'call super suzi ecto', user: 'nightbus', transferId: wish.id, path: wish.path, status: 'awaiting-review' };
+    const claim: AutoClaim = { query: 'call super suzi ecto', user: 'nightbus', transferId: wish.id, path: wish.path, size: 0, bitrate: 0, status: 'awaiting-review' };
     const p = show([wish, mine], { claims: [claim] });
     const ready = within(column('Ready'));
 

@@ -23,12 +23,13 @@ import type { Filters, WishFilters } from '../domain/types.ts';
 import type { MenuItem, MenuRequest } from './ContextMenu.tsx';
 import type { AutoClaim } from '../../../shared/protocol.ts';
 import { wantlistEntries } from '../domain/wantlistImport.ts';
-import { describeFilters } from '../domain/wishFilters.ts';
+import { describeAutoRules, describeFilters } from '../domain/wishFilters.ts';
+import type { AutoRules } from '../domain/autoWishlist.ts';
 import { since } from '../domain/format.ts';
 import { PROVIDER_LABEL } from '../domain/discoverUrl.ts';
 import type { UrlProvider } from '../domain/discoverUrl.ts';
 import {
-  IconDiscogs, IconEmpty, IconRelease, IconSearch, SourceIcon,
+  IconDiscogs, IconEmpty, IconFilters, IconRelease, IconSearch, SourceIcon,
 } from '../icons/index.tsx';
 
 /** Everything a row needs; App builds it once and both screens share it. */
@@ -51,10 +52,10 @@ export interface WantRowsProps {
   onOpenReview(): void;
 }
 
-/** The claim this entry's wish holds, if any. Skipped copies hold nothing. */
+/** The claim this entry's wish holds, if any. Skipped and rejected ones hold nothing. */
 function claimOf(query: string | undefined, claims: AutoClaim[]): AutoClaim | undefined {
   if (!query) return undefined;
-  return claims.find((c) => c.query === query && c.status !== 'skipped');
+  return claims.find((c) => c.query === query && c.status !== 'skipped' && c.status !== 'rejected');
 }
 
 /** Reads after "every", so it keeps seconds and hours. */
@@ -194,7 +195,9 @@ function Row({ entry, p }: { entry: WantEntry; p: WantRowsProps }) {
             </button>
           </>
         ) : claim ? (
-          <span className="want__looking" title={`From ${claim.user}`}>Downloading…</span>
+          <span className="want__looking" title={`From ${claim.user}`}>
+            {claim.status === 'analysing' ? 'Checking…' : 'Downloading…'}
+          </span>
         ) : found > 0 ? (
           <button
             type="button"
@@ -369,7 +372,8 @@ function DiscogsImport({
 }
 
 export function WantListView({
-  signedIn, wantlist, onFetchWantlist, onClearWantlist, onOpenSettings, ...rows
+  signedIn, wantlist, onFetchWantlist, onClearWantlist, onOpenSettings,
+  autoRules, onOpenAutoRules, ...rows
 }: WantRowsProps & {
   signedIn: boolean;
   /** The fetched Discogs wantlist, before anything is added. */
@@ -377,6 +381,9 @@ export function WantListView({
   onFetchWantlist?(): void;
   onClearWantlist?(): void;
   onOpenSettings?(): void;
+  /** What auto-download accepts, said on its button. */
+  autoRules?: AutoRules;
+  onOpenAutoRules?(): void;
 }) {
   const { want } = rows;
   const [filter, setFilter] = useState('');
@@ -409,6 +416,17 @@ export function WantListView({
               spellCheck={false}
               onChange={(e) => setFilter(e.target.value)}
             />
+          )}
+          {autoRules && onOpenAutoRules && (
+            <button
+              type="button"
+              className="btn pressable"
+              title="What auto-download may take, for everything on this list. Opens Settings."
+              onClick={onOpenAutoRules}
+            >
+              <IconFilters size={14} painted={1.5} />
+              <span>Auto-download: {describeAutoRules(autoRules)}</span>
+            </button>
           )}
           {onFetchWantlist && onClearWantlist && (
             <DiscogsImport

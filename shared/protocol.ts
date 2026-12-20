@@ -672,6 +672,21 @@ export interface AppSettings {
   /** Refuse files the physics check flags. */
   rejectTranscodes: boolean;
 
+  /** Auto-download takes lossless files only. */
+  autoLosslessOnly: boolean;
+
+  /**
+   * kbps. Auto-download refuses lossy files below this, or with no stated
+   * bitrate. 0 disables.
+   */
+  autoMinBitrate: number;
+
+  /**
+   * Auto-download passes over a finished file whose spectrum stops below this.
+   * 0 disables.
+   */
+  autoMinCutoffKhz: number;
+
   /**
    * Move completed downloads into Artist/Year - Album/ using the MusicBrainz
    * match. Off by default: moving a user's files without being asked is not a
@@ -771,6 +786,9 @@ export interface AppSettingsPatch {
   preferLossless: boolean | null;
   minBitrate: number | null;
   rejectTranscodes: boolean | null;
+  autoLosslessOnly: boolean | null;
+  autoMinBitrate: number | null;
+  autoMinCutoffKhz: number | null;
   autoOrganise: boolean | null;
 
   /** The key itself, for writing. Empty clears it. */
@@ -2487,9 +2505,20 @@ export interface AutoClaim {
   path: string;
 
   /**
-   * downloading | analysing | awaiting-review | skipped. The frontend's
-   * vocabulary; the sidecar does not interpret it. `skipped` marks a file
-   * rejected at review or failed, so it is never picked again for that wish.
+   * Bytes. Recognises the same file offered by someone else after a rejection.
+   * 0 when unknown.
+   */
+  size: number;
+
+  /** Advertised kbps. 0 when none was stated. */
+  bitrate: number;
+
+  /**
+   * downloading | analysing | awaiting-review | skipped | rejected. The
+   * frontend's vocabulary; the sidecar does not interpret it. `skipped` is a
+   * copy that failed to arrive: that peer's copy is not asked for again.
+   * `rejected` is a file judged not good enough: the same file is not taken
+   * from anyone.
    */
   status: string;
 }

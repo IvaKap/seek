@@ -1397,7 +1397,17 @@
 
 /* ============================================================= settings == */
 
-.settings { max-width: 44rem; padding-top: var(--sp-2); display: flex; flex-direction: column; gap: var(--sp-8); }
+/* Two columns when the pane can give each 30rem, one otherwise: the browser
+   decides from the width it really has, so no breakpoint to keep in step. Cards
+   never split across the gap, and a notice about the whole tab spans both. */
+.settings { max-width: 92rem; padding-top: var(--sp-2); columns: 30rem 2; column-gap: var(--sp-6); }
+.settings > * { break-inside: avoid; margin-bottom: var(--sp-8); }
+/* An open how-to hangs out of its card. `overflow` would clip it, and the column
+   flow would slice it into the next column; layout containment makes the overhang
+   paint-only, so it does neither. */
+.settings > :has(.howto__panel) { contain: layout; z-index: 1; position: relative; }
+.settings__rows:has(.howto__panel) { overflow: visible; }
+.settings > .settings__notice { column-span: all; margin-bottom: var(--sp-6); }
 .settings__notice {
   margin: 0; padding: var(--sp-3) var(--sp-4);
   border-radius: var(--radius-md); background: var(--bg-sunken);
@@ -1426,6 +1436,12 @@
   color: var(--text-tertiary);
 }
 .settings__control { flex: none; }
+/* The row already says it, and the repeat costs the hint a third of a column.
+   Clipped, not display:none — it is the switch's accessible name. */
+.settings__control .toggle { position: relative; }
+.settings__control .toggle__label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
 .settings__inline { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .settings__input {
   /* 1.75rem, matching .btn — these two ALWAYS sit side by side in a

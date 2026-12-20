@@ -607,6 +607,11 @@ STRUCTS = {
             ),
             ("minBitrate", "int", "Refuse lossy files below this. 0 disables."),
             ("rejectTranscodes", "bool", "Refuse files the physics check flags."),
+            ("autoLosslessOnly", "bool", "Auto-download takes lossless files only."),
+            ("autoMinBitrate", "int", "kbps. Auto-download refuses lossy files "
+             "below this, or with no stated bitrate. 0 disables."),
+            ("autoMinCutoffKhz", "int", "Auto-download passes over a finished "
+             "file whose spectrum stops below this. 0 disables."),
             (
                 "autoOrganise",
                 "bool",
@@ -691,6 +696,9 @@ STRUCTS = {
             ("preferLossless", "bool?", ""),
             ("minBitrate", "int?", ""),
             ("rejectTranscodes", "bool?", ""),
+            ("autoLosslessOnly", "bool?", ""),
+            ("autoMinBitrate", "int?", ""),
+            ("autoMinCutoffKhz", "int?", ""),
             ("autoOrganise", "bool?", ""),
             ("acoustidApiKey", "str?", "The key itself, for writing. Empty clears it."),
             ("youtubeApiKey", "str?", "The key itself, for writing. Empty clears it."),
@@ -2065,13 +2073,17 @@ STRUCTS = {
              "empty until the transfer appears. `user`+`path` is the durable "
              "correlator across a restart."),
             ("path", "str", "The candidate's virtual path."),
+            ("size", "int", "Bytes. Recognises the same file offered by someone "
+             "else after a rejection. 0 when unknown."),
+            ("bitrate", "int", "Advertised kbps. 0 when none was stated."),
             (
                 "status",
                 "str",
-                "downloading | analysing | awaiting-review | skipped. The "
-                "frontend's vocabulary; the sidecar does not interpret it. "
-                "`skipped` marks a file rejected at review or failed, so it is "
-                "never picked again for that wish.",
+                "downloading | analysing | awaiting-review | skipped | rejected. "
+                "The frontend's vocabulary; the sidecar does not interpret it. "
+                "`skipped` is a copy that failed to arrive: that peer's copy is "
+                "not asked for again. `rejected` is a file judged not good "
+                "enough: the same file is not taken from anyone.",
             ),
         ],
     ),
