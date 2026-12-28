@@ -19,6 +19,8 @@
   <a href="../../releases/tag/v0.4.0">0.4 release notes</a>
 </p>
 
+> **Already use Nicotine+, or not on a Mac?** The best parts of Seek are also a plugin for it: [Seek for Nicotine+](https://github.com/IvaKap/seek-nicotine-plugin).
+
 ---
 
 - **Best picks.** Three copies worth taking (best overall, fastest, whole release), then every version once.
